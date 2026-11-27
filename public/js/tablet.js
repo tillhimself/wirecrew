@@ -244,18 +244,18 @@
     toast('Offline: stop saved on this tablet. It will sync later.');
     setOffline(true); render();
   }
-  // Downscale photos on the tablet before upload (max 1280px, JPEG).
+  // Downscale photos on the tablet before upload (max 1024px, JPEG) to keep the database small.
   function shrinkPhoto(file) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       const url = URL.createObjectURL(file);
       img.onload = () => {
-        const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
         const c = document.createElement('canvas');
         c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
-        resolve(c.toDataURL('image/jpeg', 0.8));
+        resolve(c.toDataURL('image/jpeg', 0.7));
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
       img.src = url;

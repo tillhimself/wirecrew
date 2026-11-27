@@ -50,23 +50,35 @@ If a tablet loses Wi-Fi, START and STOP keep working. Actions are saved on the t
 
 ## Run it
 
-### Option A: Docker (recommended)
+WIRECREW stores everything (including photos) in **PostgreSQL**.
+- With `DATABASE_URL` set, it uses that Postgres server (Neon, Vercel Postgres, Supabase, your own...).
+- Without it, it runs an **embedded Postgres** saved in `DATA_DIR/pg`, which is handy on a laptop or a single server.
+
+### Option A: Vercel + Neon (the live setup)
+
+1. Push this folder to a GitHub repository.
+2. In Vercel, go to **Add New → Project**, import the repository, and keep the defaults. `vercel.json` already configures everything.
+3. In the Vercel project, go to **Storage → Create / Connect Database → Neon (Postgres)** and connect it to the project. This adds `DATABASE_URL` automatically.
+4. In **Settings → Environment Variables**, add:
+   - `ADMIN_PASSWORD`: your first admin password. It's used once, when the database is empty.
+   - `APP_TIMEZONE`: `America/New_York`.
+5. **Redeploy.** Open the site and sign in as `admin` with your password, then change it under My Account.
+
+Every push to the GitHub repository redeploys automatically. The tables are created on the first request.
+
+### Option B: Docker
 
 ```bash
-cp .env.example .env        # set ADMIN_PASSWORD and APP_TIMEZONE
+cp .env.example .env        # set ADMIN_PASSWORD (and DATABASE_URL to use an external Postgres)
 docker compose up -d --build
 ```
 
-Open `http://<server>:3000` and sign in with the admin username and password from `.env`. The database and photos are stored in the `wirecrew-data` Docker volume.
-
-### Option B: plain Node.js (version 18 or newer)
+### Option C: plain Node.js (version 18 or newer)
 
 ```bash
 npm ci --omit=dev
-ADMIN_PASSWORD=change-me-now APP_TIMEZONE=America/Los_Angeles npm start
+ADMIN_PASSWORD=change-me-now APP_TIMEZONE=America/New_York npm start
 ```
-
-Data is stored in `./data` (or wherever `DATA_DIR` points).
 
 > If you don't set `ADMIN_PASSWORD`, a random one is created on the first start and printed once in the server log.
 
@@ -74,29 +86,24 @@ Data is stored in `./data` (or wherever `DATA_DIR` points).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT` | `3000` | HTTP port |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Where the SQLite database and photos are stored |
+| `DATABASE_URL` (or `POSTGRES_URL`) | none | Postgres connection string. If it's missing, the embedded Postgres is used. |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / random | First admin account, used only when the database is empty |
 | `APP_TIMEZONE` | server time zone | Time zone for daily and weekly rollups |
-| `COOKIE_SECURE` | `0` | Set to `1` when serving over HTTPS |
-
-### Going live on the internet
-
-Put the app behind HTTPS, for example with Caddy, nginx, or your host's built-in TLS, and set `COOKIE_SECURE=1`. Any host that runs a Docker container with a persistent disk works, such as a small VPS, Render, Railway, or Fly.io. Mount the persistent disk at `/data`.
+| `PORT` | `3000` | HTTP port (Docker / Node only) |
+| `DATA_DIR` | `./data` | Where the embedded database lives (only used without `DATABASE_URL`) |
+| `COOKIE_SECURE` | auto | Secure cookies turn on automatically over HTTPS. Set to `1` to force them. |
 
 ### Backups
 
-* **In the app:** Dashboard → **⬇ Database backup** downloads a full copy of the database.
-* **On the server:** copy `DATA_DIR` (the `wirecrew.db*` files and the `photos/` folder).
-* **To restore:** stop the app, put `wirecrew.db` back into `DATA_DIR`, and start it again.
-
----
+* **In the app:** Dashboard → **⬇ Full data backup** downloads every record as a JSON file. The CSV exports in each module also work as backups.
+* **Neon:** point-in-time restore is built in (see Neon's console).
 
 ## Tests
 
 ```bash
 npm install
-npm test                                   # 26 API tests
+npm test                                   # 26 API tests (embedded Postgres)
+TEST_DATABASE_URL=postgres://... npm test  # same tests on a real Postgres server
 npm start &                                # then, with Playwright + Chrome available:
 BASE=http://localhost:3000 npm run test:ui # browser test: admin, leader, worker, offline, TV
 ```
@@ -106,7 +113,9 @@ BASE=http://localhost:3000 npm run test:ui # browser test: admin, leader, worker
 ```
 server.js            entry point
 src/app.js           API, roles, timers, rebalancing, reports, CSV
-src/db.js            database schema (SQLite)
+src/db.js            database layer + schema (Postgres / embedded Postgres)
+api/index.js         Vercel serverless entry
+vercel.json          Vercel configuration
 src/csv.js           CSV reader/writer
 public/              front end (no build step)
   js/admin.js        admin dashboard modules

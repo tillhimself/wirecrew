@@ -7,6 +7,7 @@ const path = require('path');
 const { createApp } = require('../src/app');
 
 let server, base, app, dir;
+const PGURL = process.env.TEST_DATABASE_URL || '';
 
 class Client {
   constructor() { this.cookie = ''; }
@@ -38,11 +39,20 @@ const ok = (r) => { assert.ok(r.status >= 200 && r.status < 300, `HTTP ${r.statu
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wirecrew-test-'));
-  app = createApp({ dataDir: dir, adminUsername: 'admin', adminPassword: 'admin-pass-1', quiet: true });
+  if (PGURL) {
+    const pg = require('pg');
+    const c = new pg.Client({ connectionString: PGURL });
+    await c.connect();
+    await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    await c.end();
+  }
+  app = createApp({ dataDir: dir, databaseUrl: PGURL, adminUsername: 'admin', adminPassword: 'admin-pass-1', quiet: true });
+  await app.locals.ready;
   await new Promise(r => { server = app.listen(0, '127.0.0.1', r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => { server.close(); app.locals.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+after(async () => { if (server.listening) server.close(); if (app) await app.locals.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+const DB = () => app.locals.db();
 
 const A = new Client();
 const S = {}; // shared state
@@ -181,8 +191,8 @@ test('timer loop: start, one at a time, stop with qty, minutes per item', async 
   assert.ok(start.run_id);
   assert.equal((await L.post('/api/tablet/start', { job_item_id: S.lobbyItems[1] })).status, 409);
   // backdate the run 30 minutes to get a measurable duration
-  app.locals.db.prepare('UPDATE runs SET started_at = started_at - 1800000 WHERE id=?').run(start.run_id);
-  app.locals.db.prepare('UPDATE run_participants SET joined_at = joined_at - 1800000 WHERE run_id=?').run(start.run_id);
+  await DB().run('UPDATE runs SET started_at = started_at - 1800000 WHERE id=?', [start.run_id]);
+  await DB().run('UPDATE run_participants SET joined_at = joined_at - 1800000 WHERE run_id=?', [start.run_id]);
   const running = ok(await A.get('/api/timers?status=running'));
   assert.equal(running.length, 1);
   assert.equal(running[0].participants.length, 3);
@@ -206,11 +216,11 @@ test('rebalancing: move mid-run splits time between crews', async () => {
   // Ana moves from Crew A to Crew B while the timer runs
   const b = ok(await A.post('/api/board/move-worker', { worker_id: S.w2.id, crew_id: S.crewB }));
   assert.ok(b.crews.find(c => c.id === S.crewB).members.some(m => m.id === S.w2.id));
-  const parts = app.locals.db.prepare('SELECT * FROM run_participants WHERE run_id=? AND user_id=?').get(r.run_id, S.w2.id);
+  const parts = await DB().one('SELECT * FROM run_participants WHERE run_id=? AND user_id=?', [r.run_id, S.w2.id]);
   assert.ok(parts.left_at, 'left_at set at the move');
   // Solo Sam moves into Crew A mid-run and is added to the running timer
   ok(await A.post('/api/board/move-worker', { worker_id: S.solo.id, crew_id: S.crewA }));
-  const joined = app.locals.db.prepare('SELECT * FROM run_participants WHERE run_id=? AND user_id=?').get(r.run_id, S.solo.id);
+  const joined = await DB().one('SELECT * FROM run_participants WHERE run_id=? AND user_id=?', [r.run_id, S.solo.id]);
   assert.ok(joined && !joined.left_at);
   // Solo's individual job stays visible to them
   assert.deepEqual(ok(await S.W.get('/api/tablet')).jobs.map(j => j.name), ['Solo build']);
@@ -257,7 +267,7 @@ test('worker runs own job, offline replay with backdated times', async () => {
   assert.ok(Math.abs(stop.minutes_per_item - 5) < 0.1);
   // future/ancient timestamps are clamped to now
   const r2 = ok(await W.post('/api/tablet/start', { job_item_id: item.id, at: Date.now() + 9e9 }));
-  const run = app.locals.db.prepare('SELECT * FROM runs WHERE id=?').get(r2.run_id);
+  const run = await DB().one('SELECT * FROM runs WHERE id=?', [r2.run_id]);
   assert.ok(run.started_at <= Date.now());
   ok(await W.post('/api/tablet/stop', { run_id: r2.run_id, qty: 0 }));
 });
@@ -271,9 +281,9 @@ test('photo on stop is saved and only visible to allowed people', async () => {
   assert.equal((await L.get(`/api/photos/${s.run.photo}`)).status, 200);
   assert.equal((await S.W.get(`/api/photos/${s.run.photo}`)).status, 403);
   assert.equal((await L.post('/api/tablet/start', { job_item_id: S.lobbyItems[1] })).status, 200);
-  const bad = await L.post('/api/tablet/stop', { run_id: app.locals.db.prepare('SELECT MAX(id) id FROM runs').get().id, qty: 1, photo: 'data:text/html;base64,PGgxPg==' });
+  const bad = await L.post('/api/tablet/stop', { run_id: (await DB().one('SELECT MAX(id) id FROM runs')).id, qty: 1, photo: 'data:text/html;base64,PGgxPg==' });
   assert.equal(bad.status, 400);
-  ok(await L.post('/api/tablet/stop', { run_id: app.locals.db.prepare('SELECT MAX(id) id FROM runs').get().id, qty: 0 }));
+  ok(await L.post('/api/tablet/stop', { run_id: (await DB().one('SELECT MAX(id) id FROM runs')).id, qty: 0 }));
 });
 
 test('reports: rollups per person and per fixture', async () => {
@@ -390,15 +400,22 @@ test('login throttling', async () => {
 test('admin database backup download', async () => {
   const res = await fetch(base + '/api/admin/backup', { headers: { cookie: A.cookie } });
   assert.equal(res.status, 200);
-  const buf = Buffer.from(await res.arrayBuffer());
-  assert.equal(buf.subarray(0, 15).toString(), 'SQLite format 3');
+  const data = await res.json();
+  assert.equal(data.app, 'WIRECREW');
+  assert.ok(data.tables.jobs.length > 0);
+  assert.ok(!('password_hash' in data.tables.users[0]), 'no password hashes in backups');
   assert.equal((await S.L.get('/api/admin/backup')).status, 403);
 });
 
 test('data persists across restart', async () => {
-  const n = app.locals.db.prepare('SELECT COUNT(*) c FROM jobs').get().c;
-  const app2 = createApp({ dataDir: dir, quiet: true });
-  assert.equal(app2.locals.db.prepare('SELECT COUNT(*) c FROM jobs').get().c, n);
-  assert.equal(app2.locals.bootstrapInfo, null, 'no second admin');
-  app2.locals.close();
+  const n = (await DB().one('SELECT COUNT(*)::int c FROM jobs')).c;
+  assert.ok(n > 0);
+  await new Promise(r => server.close(r));
+  await app.locals.close();
+  app = null;
+  const app2 = createApp({ dataDir: dir, databaseUrl: PGURL, quiet: true });
+  await app2.locals.ready;
+  assert.equal((await app2.locals.db().one('SELECT COUNT(*)::int c FROM jobs')).c, n);
+  assert.equal(app2.locals.bootstrapInfo(), null, 'no second admin');
+  await app2.locals.close();
 });

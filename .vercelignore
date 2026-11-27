@@ -1,0 +1,9 @@
+data
+test
+docs
+*.zip
+*.tar.gz
+Dockerfile
+docker-compose.yml
+docker-entrypoint.sh
+railway.json

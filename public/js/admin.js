@@ -156,7 +156,7 @@
       [running, 'Timers running'],
       [fmtMin(planned - logged), 'Remaining planned time'],
     ].map(([b, s]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')
-      + `<div class="kpi" style="display:flex;align-items:center;justify-content:center"><a class="btn ghost sm" href="/api/admin/backup" download title="Download a full copy of the database">⬇ Database backup</a></div>`;
+      + `<div class="kpi" style="display:flex;align-items:center;justify-content:center"><a class="btn ghost sm" href="/api/admin/backup" download title="Download a full copy of all data (JSON)">⬇ Full data backup</a></div>`;
   }
 
   // =================== MASTER WORKER POOL ===================

@@ -1,8 +1,6 @@
 # WIRECREW by Picasso Lighting - production image
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
-# build tools in case a prebuilt better-sqlite3 binary is not available for the platform
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
