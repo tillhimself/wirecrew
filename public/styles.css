@@ -447,16 +447,12 @@ td.row-actions { width: 1%; }
 .badge.paused-tag { background: #fdebd0; color: #9a6400; }
 
 /* =====================================================================
-   THEME 2.5: dark teal with orange accents + industrial type (Barlow)
+   THEME 2.5: dark teal with orange accents + industrial type (Rajdhani)
    ===================================================================== */
-@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url(/fonts/barlow-latin-400-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url(/fonts/barlow-latin-500-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url(/fonts/barlow-latin-600-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 700; font-display: swap; src: url(/fonts/barlow-latin-700-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 800 900; font-display: swap; src: url(/fonts/barlow-latin-800-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600; font-display: swap; src: url(/fonts/barlow-condensed-latin-600-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 700; font-display: swap; src: url(/fonts/barlow-condensed-latin-700-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 800 900; font-display: swap; src: url(/fonts/barlow-condensed-latin-800-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 400; font-display: swap; src: url(/fonts/rajdhani-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 500; font-display: swap; src: url(/fonts/rajdhani-latin-500-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 600; font-display: swap; src: url(/fonts/rajdhani-latin-600-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 700 900; font-display: swap; src: url(/fonts/rajdhani-latin-700-normal.woff2) format('woff2'); }
 
 :root {
   --bg: #031d1c;
@@ -471,13 +467,15 @@ td.row-actions { width: 1%; }
   --muted: #8ab3af;
   --orange-light: #ffb36b;
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 22px rgba(0, 0, 0, .30);
-  --font: 'Barlow', 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
-  --font-head: 'Barlow Condensed', 'Barlow', 'Arial Narrow', system-ui, sans-serif;
+  --font: 'Rajdhani', 'Arial Narrow', system-ui, sans-serif;
+  --font-head: 'Rajdhani', 'Arial Narrow', system-ui, sans-serif;
   font-family: var(--font);
   color: var(--ink);
   color-scheme: dark;
 }
-body { font-size: 15.5px; }
+body { font-size: 16.5px; font-weight: 500; }
+input, select, textarea, .btn { font-weight: 600; }
+table.list td, .small, .hint { font-weight: 500; }
 html, body { background: var(--bg); }
 body { background: radial-gradient(1200px 600px at 10% -10%, #0b3d3b 0%, transparent 60%), var(--bg); background-attachment: fixed; }
 h1, h2, h3, .mod-head h2, .brand-name, .tl-so, .job-so, .jobmini .so, .stat-value, .fx-clock, .fx-qty, .big, .mid, .btn, th, .col-head h3, .sub-head, .tab-head h2, summary {
@@ -615,3 +613,4 @@ table.list tr.inactive td { color: #5f8a86; }
 .grid > .field > #f-lens { margin-top: auto; }
 /* Save buttons: bottom right of every module form (Cancel sits to their left) */
 form .actions, .modal .actions { flex-direction: row-reverse; justify-content: flex-start; }
+.small { font-size: 13px; } label.field .hint, div.field .hint { font-size: 13px; } .stat .stat-label { font-size: 12px; } .hval, .legend, .tl-nums { font-size: 13.5px; }

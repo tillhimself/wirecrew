@@ -1,6 +1,6 @@
 /* WIRECREW service worker: keeps the app shell available offline (tablet offline mode). */
-const CACHE = 'wirecrew-2.5.0';
-const SHELL = ['/', '/styles.css?v=2.5.0', '/js/core.js?v=2.5.0', '/js/admin.js?v=2.5.0', '/js/tablet.js?v=2.5.0', '/js/tv.js?v=2.5.0', '/js/main.js?v=2.5.0', '/fonts/barlow-latin-400-normal.woff2', '/fonts/barlow-latin-500-normal.woff2', '/fonts/barlow-latin-600-normal.woff2', '/fonts/barlow-latin-700-normal.woff2', '/fonts/barlow-latin-800-normal.woff2', '/fonts/barlow-condensed-latin-600-normal.woff2', '/fonts/barlow-condensed-latin-700-normal.woff2', '/fonts/barlow-condensed-latin-800-normal.woff2', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'wirecrew-2.5.1';
+const SHELL = ['/', '/styles.css?v=2.5.1', '/js/core.js?v=2.5.1', '/js/admin.js?v=2.5.1', '/js/tablet.js?v=2.5.1', '/js/tv.js?v=2.5.1', '/js/main.js?v=2.5.1', '/fonts/rajdhani-latin-400-normal.woff2', '/fonts/rajdhani-latin-500-normal.woff2', '/fonts/rajdhani-latin-600-normal.woff2', '/fonts/rajdhani-latin-700-normal.woff2', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
