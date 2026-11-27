@@ -320,13 +320,33 @@ body.tv-mode { background: var(--teal-950); }
 .tl-item-name { font-size: 13px; font-weight: 600; margin-bottom: 3px; }
 @media (max-width: 760px) { .tl-head { grid-template-columns: 18px 1fr; } .tl-main { grid-column: 1 / -1; } }
 
-/* ---------- framed stat counters (Stats & charts) ---------- */
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; margin: 4px 0 14px; }
-.stat { position: relative; background: #fff; border-radius: 12px; padding: 12px 14px 12px 16px; display: flex; flex-direction: column-reverse; gap: 4px;
-  border: 2px solid var(--teal-800); box-shadow: 0 3px 0 var(--teal-800), 0 6px 14px rgba(4, 37, 36, .08); overflow: hidden; }
-.stat::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--teal-800); }
-.stat .stat-value { font-size: 24px; font-weight: 800; line-height: 1.1; color: var(--teal-900); font-variant-numeric: tabular-nums; }
-.stat .stat-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
-.stat.orange { border-color: var(--orange); box-shadow: 0 3px 0 var(--orange-dark), 0 6px 14px rgba(207, 101, 8, .12); }
-.stat.orange::before { background: var(--orange); }
-.stat.orange .stat-value { color: var(--orange-dark); }
+/* ---------- floating stat counters (Stats & charts) ---------- */
+/* Chamfered "plate" with a dark-to-light teal gradient frame, a textured dark-teal face,
+   and orange numbers. It floats above the module on a soft shadow and lifts further on hover. */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; margin: 8px 0 18px; padding: 4px 2px 8px; }
+.stat {
+  --cut: 14px;
+  transform: translateY(-3px);
+  filter: drop-shadow(0 10px 10px rgba(4, 37, 36, .28)) drop-shadow(0 2px 2px rgba(4, 37, 36, .25));
+  transition: transform .18s ease, filter .18s ease;
+}
+.stat:hover { transform: translateY(-7px); filter: drop-shadow(0 16px 14px rgba(4, 37, 36, .32)) drop-shadow(0 3px 3px rgba(4, 37, 36, .25)); }
+.stat-frame, .stat-in {
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.stat-frame { padding: 3px; background: linear-gradient(135deg, var(--teal-950) 0%, var(--teal-700) 45%, var(--teal-300) 100%); }
+.stat-in {
+  --cut: 12.8px;
+  position: relative; min-height: 86px; padding: 14px 14px 12px 16px; display: flex; flex-direction: column; justify-content: center; gap: 5px;
+  background:
+    repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0 2px, transparent 2px 9px),
+    radial-gradient(120% 90% at 0% 0%, rgba(108, 201, 194, .22), transparent 60%),
+    linear-gradient(160deg, var(--teal-900), var(--teal-800) 55%, var(--teal-700));
+}
+.stat-in::after { /* thin wire highlight along the top edge */
+  content: ''; position: absolute; left: var(--cut); right: 10px; top: 0; height: 1px; background: linear-gradient(90deg, rgba(166,224,218,.7), transparent);
+}
+.stat .stat-value { font-size: 27px; font-weight: 900; line-height: 1.05; color: var(--orange); font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 14px rgba(242, 129, 29, .35), 0 1px 0 rgba(0,0,0,.35); letter-spacing: .01em; }
+.stat .stat-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--teal-200); }
+@media (prefers-reduced-motion: reduce) { .stat, .stat:hover { transition: none; transform: none; } }

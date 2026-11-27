@@ -1,6 +1,6 @@
 /* WIRECREW service worker: keeps the app shell available offline (tablet offline mode). */
-const CACHE = 'wirecrew-2.1.2';
-const SHELL = ['/', '/styles.css?v=2.1.2', '/js/core.js?v=2.1.2', '/js/admin.js?v=2.1.2', '/js/tablet.js?v=2.1.2', '/js/tv.js?v=2.1.2', '/js/main.js?v=2.1.2', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'wirecrew-2.1.3';
+const SHELL = ['/', '/styles.css?v=2.1.3', '/js/core.js?v=2.1.3', '/js/admin.js?v=2.1.3', '/js/tablet.js?v=2.1.3', '/js/tv.js?v=2.1.3', '/js/main.js?v=2.1.3', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

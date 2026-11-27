@@ -647,7 +647,6 @@
   }
   function renderBoardStats() {
     const s = board.stats;
-    // Dark-teal frames = totals and plan; orange frames = live / today / needs attention.
     const tiles = [
       [s.open_jobs, 'Open jobs', 'teal'], [s.running_jobs, 'Timers running', 'orange'],
       [`${s.people_on_timer}/${s.people_in_crews + s.people_in_pool}`, 'People on a timer', 'orange'], [s.people_in_pool, 'In worker pool', 'teal'],
@@ -656,7 +655,8 @@
       [fmtMin(s.minutes_today), 'Timer time today', 'orange'], [s.items_today, 'Items made today', 'orange'], [s.jobs_done_today, 'Jobs finished today', 'orange'],
       [s.jobs_over_plan, 'Jobs over plan', 'orange'], [s.unassigned_jobs, 'Unassigned jobs', 'orange'],
     ];
-    $('#b-kpis').innerHTML = tiles.map(([b, l, c]) => `<div class="stat ${c}"><span class="stat-label">${esc(l)}</span><b class="stat-value">${esc(b)}</b></div>`).join('');
+    $('#b-kpis').innerHTML = tiles.map(([b, l]) => `<div class="stat"><div class="stat-frame"><div class="stat-in">
+      <b class="stat-value">${esc(b)}</b><span class="stat-label">${esc(l)}</span></div></div></div>`).join('');
     $('#b-chart-crew').innerHTML = hbar(board.crews.map(c => ({ label: c.name, values: [
       { v: c.planned_minutes, cls: 'planned', text: `planned ${fmtMin(c.planned_minutes)}` },
       { v: c.logged_minutes, cls: 'logged', text: `logged ${fmtMin(c.logged_minutes)}` }] })),
