@@ -2,7 +2,7 @@
 /* WIRECREW admin dashboard */
 (function () {
   const { esc, $, $$, api, toast, fail, fmtMin, fmtDate, fixLabel, roleLabel, statusLabel } = App;
-  const D = App.data = { workers: [], crews: [], fixtures: [], jobs: [], assignable: [] };
+  const D = App.data = { workers: [], crews: [], fixtures: [], jobs: [], assignable: [], lenses: { presets: [], custom: [] } };
   let editingWorker = null;   // id of worker row in inline edit
   let editingCrew = null;
   let editingFixture = null;
@@ -57,15 +57,20 @@
       `)}
       ${moduleBox('fixtures', 'FIXTURE LIBRARY', `
         <form id="f-form" class="grid" autocomplete="off">
-          <label class="field">Fixture name<input type="text" name="name" maxlength="120" required></label>
+          <div class="field">Fixture name <span class="hint">Pick a saved name or type a new one</span>
+            <div class="combo" id="f-name-combo"><input type="text" name="name" maxlength="120" required placeholder="Select or type…" role="combobox" aria-autocomplete="list" aria-expanded="false">
+              <button type="button" class="combo-btn" id="f-name-btn" tabindex="-1" aria-label="Show saved fixture names">▾</button>
+              <div class="combo-panel" id="f-name-panel" role="listbox" hidden></div></div></div>
           <label class="field">Length / Diameter / Size<input type="text" name="size" maxlength="60" placeholder="e.g. 4ft, 24in Ø"></label>
           <div class="field">Type<div class="checks"><label><input type="checkbox" name="ind"> IND</label><label><input type="checkbox" name="run"> RUN</label></div></div>
           <label class="field">Mounting type<select name="mounting_type"><option value="">Select…</option>${App.MOUNTING.map(m => `<option>${m}</option>`).join('')}</select></label>
+          <div class="field">Lens<select name="lens" id="f-lens"></select>
+            <input type="text" id="f-lens-new" maxlength="40" placeholder="New lens name, e.g. WALLWASH" hidden style="margin-top:6px"></div>
           <label class="field">Time per item <span class="hint">Optional, minutes</span><input type="number" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="f-submit">+ Save fixture</button>
           <button class="btn ghost" type="button" id="f-cancel" hidden>Cancel edit</button></div>
         </form>
-        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures">`)}
+        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures"><label class="toggle-inline"><input type="checkbox" id="f-show-archived"> Show archived <span id="f-archived-count"></span></label>`)}
         ${subBox('fixtures-list', 'Saved fixtures', '<div id="f-list"></div>')}
       `)}
       ${moduleBox('jobs', 'CREATE NEW JOB', `
@@ -137,7 +142,7 @@
   function clearModule(id) {
     if (id === 'workers') { $('#w-form').reset(); $('#w-cred').innerHTML = ''; $('#w-search').value = ''; $('#w-show-off').checked = false; editingWorker = null; renderWorkers(); }
     if (id === 'crews') { resetCrewForm(); $('#c-search').value = ''; renderCrews(); }
-    if (id === 'fixtures') { resetFixtureForm(); $('#f-search').value = ''; renderFixtures(); }
+    if (id === 'fixtures') { resetFixtureForm(); $('#f-search').value = ''; $('#f-show-archived').checked = false; renderFixtures(); }
     if (id === 'jobs') { resetJobForm(); $('#j-search').value = ''; $('#j-filter').value = ''; renderJobs(); }
     if (id === 'board') { $('#b-search').value = ''; renderBoard(); }
     if (id === 'timers') { $('#t-filter').value = 'all'; $('#t-search').value = ''; loadTimers(); }
@@ -147,9 +152,10 @@
 
   async function loadAll(quiet) {
     try {
-      const [workers, crews, fixtures, jobs, assignable] = await Promise.all([
-        api('GET', '/api/workers'), api('GET', '/api/crews'), api('GET', '/api/fixtures'), api('GET', '/api/jobs'), api('GET', '/api/jobs/assignable-workers')]);
-      Object.assign(D, { workers, crews, fixtures, jobs, assignable });
+      const [workers, crews, fixtures, jobs, assignable, lenses] = await Promise.all([
+        api('GET', '/api/workers'), api('GET', '/api/crews'), api('GET', '/api/fixtures'), api('GET', '/api/jobs'), api('GET', '/api/jobs/assignable-workers'),
+        api('GET', '/api/fixtures/lenses')]);
+      Object.assign(D, { workers, crews, fixtures, jobs, assignable, lenses });
       renderWorkers(); renderCrews(); renderCrewForm(); renderFixtures(); renderJobForm(); renderJobs();
       if (!$('#mod-board').classList.contains('folded')) loadBoard();
       if (!$('#mod-timers').classList.contains('folded')) loadTimers();
@@ -342,13 +348,47 @@
   }
 
   // =================== FIXTURES ===================
+  const NEW_LENS = '__new__';
   function bindFixtures() {
     const f = $('#f-form');
     f.ind.onchange = () => { if (f.ind.checked) f.run.checked = false; };
     f.run.onchange = () => { if (f.run.checked) f.ind.checked = false; };
+    // ---- fixture name combo: saved names + free typing ----
+    const panel = $('#f-name-panel');
+    const openNames = (all) => { renderNameOptions(all); panel.hidden = false; f.name.setAttribute('aria-expanded', 'true'); };
+    const closeNames = () => { panel.hidden = true; f.name.setAttribute('aria-expanded', 'false'); };
+    f.name.addEventListener('input', () => openNames(false));
+    f.name.addEventListener('focus', () => openNames(false));
+    f.name.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== f.name) closeNames(); }, 120));
+    f.name.addEventListener('keydown', (e) => {
+      const opts = [...panel.querySelectorAll('[data-name]')];
+      const cur = opts.findIndex(o => o.classList.contains('active'));
+      if (e.key === 'Escape') return closeNames();
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); if (panel.hidden) openNames(false);
+        const all = [...panel.querySelectorAll('[data-name]')]; if (!all.length) return;
+        const next = e.key === 'ArrowDown' ? (cur + 1) % all.length : (cur <= 0 ? all.length - 1 : cur - 1);
+        all.forEach((o, i) => o.classList.toggle('active', i === next)); all[next].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && !panel.hidden && cur >= 0) { e.preventDefault(); f.name.value = opts[cur].dataset.name; closeNames(); }
+    });
+    $('#f-name-btn').onclick = () => { if (panel.hidden) { openNames(true); f.name.focus(); } else closeNames(); };
+    panel.addEventListener('mousedown', (e) => e.preventDefault());
+    panel.addEventListener('click', (e) => { const o = e.target.closest('[data-name]'); if (o) { f.name.value = o.dataset.name; closeNames(); f.size.focus(); } });
+    document.addEventListener('click', (e) => { if (!e.target.closest('#f-name-combo')) closeNames(); });
+    // ---- lens: presets, saved custom lenses, add new ----
+    $('#f-lens').onchange = () => {
+      const isNew = $('#f-lens').value === NEW_LENS;
+      $('#f-lens-new').hidden = !isNew;
+      if (isNew) $('#f-lens-new').focus();
+    };
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const body = { name: f.name.value, size: f.size.value, ind: f.ind.checked, run: f.run.checked, mounting_type: f.mounting_type.value, time_per_item: f.time_per_item.value };
+      let lens = $('#f-lens').value;
+      if (lens === NEW_LENS) {
+        lens = $('#f-lens-new').value.trim();
+        if (!lens) { $('#f-lens-new').focus(); return toast('Type the new lens name', true); }
+      }
+      const body = { name: f.name.value, size: f.size.value, ind: f.ind.checked, run: f.run.checked, mounting_type: f.mounting_type.value, lens, time_per_item: f.time_per_item.value };
       try {
         if (editingFixture) await api('PUT', `/api/fixtures/${editingFixture}`, body);
         else await api('POST', '/api/fixtures', body);
@@ -359,36 +399,84 @@
     };
     $('#f-cancel').onclick = resetFixtureForm;
     $('#f-search').oninput = renderFixtures;
-    $('#f-list').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-act=edit]');
+    $('#f-show-archived').onchange = renderFixtures;
+    $('#f-list').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]');
       if (!b) return;
       const fx = D.fixtures.find(x => x.id === Number(b.dataset.id));
-      editingFixture = fx.id;
-      f.name.value = fx.name; f.size.value = fx.size; f.ind.checked = fx.ind; f.run.checked = fx.run;
-      f.mounting_type.value = fx.mounting_type; f.time_per_item.value = fx.time_per_item ?? '';
-      $('#f-submit').textContent = 'Save changes';
-      $('#f-cancel').hidden = false;
-      f.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      f.name.focus();
+      if (!fx) return;
+      const label = fixLabel(fx);
+      if (b.dataset.act === 'edit') {
+        editingFixture = fx.id;
+        f.name.value = fx.name; f.size.value = fx.size; f.ind.checked = fx.ind; f.run.checked = fx.run;
+        f.mounting_type.value = fx.mounting_type; f.time_per_item.value = fx.time_per_item ?? '';
+        renderLensOptions(fx.lens || '');
+        $('#f-submit').textContent = 'Save changes';
+        $('#f-cancel').hidden = false;
+        f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        f.name.focus(); closeNames();
+      } else if (b.dataset.act === 'archive' || b.dataset.act === 'restore') {
+        const archived = b.dataset.act === 'archive';
+        if (archived && !(await App.confirm(`Archive "${label}"? It disappears from the job picker, but its history stays and you can restore it any time.`, 'Archive'))) return;
+        try { await api('POST', `/api/fixtures/${fx.id}/archive`, { archived }); toast(archived ? 'Fixture archived' : 'Fixture restored'); loadAll(true); } catch (err) { fail(err); }
+      } else if (b.dataset.act === 'delete') {
+        if (fx.used_in_jobs) return toast(`"${label}" is used in ${fx.used_in_jobs} job${fx.used_in_jobs > 1 ? 's' : ''}. Archive it instead so job history stays intact.`, true);
+        if (!(await App.confirm(`Delete "${label}" permanently? This can't be undone.`, 'Delete'))) return;
+        try {
+          await api('DELETE', `/api/fixtures/${fx.id}`, {});
+          if (editingFixture === fx.id) resetFixtureForm();
+          toast('Fixture deleted'); loadAll(true);
+        } catch (err) { fail(err); }
+      }
     });
+    renderLensOptions('');
+  }
+  function renderNameOptions(all) {
+    const q = all ? '' : $('#f-form').name.value.trim().toLowerCase();
+    const names = [...new Map(D.fixtures.map(fx => [fx.name.toLowerCase(), fx.name])).values()].sort((a, b) => a.localeCompare(b));
+    const list = names.filter(n => !q || n.toLowerCase().includes(q));
+    const typed = $('#f-form').name.value.trim();
+    const isNew = typed && !names.some(n => n.toLowerCase() === typed.toLowerCase());
+    $('#f-name-panel').innerHTML = (list.length ? list.map(n => `<div class="combo-opt" role="option" data-name="${esc(n)}">${esc(n)}</div>`).join('')
+      : `<p class="empty" style="margin:4px">${names.length ? 'No saved name matches.' : 'No saved names yet.'}</p>`)
+      + (isNew ? `<div class="combo-new">New name: <b>${esc(typed)}</b> will be saved with this fixture</div>` : '');
+  }
+  function renderLensOptions(keep) {
+    const sel = $('#f-lens');
+    const { presets, custom } = D.lenses;
+    const extra = keep && !presets.includes(keep) && !custom.includes(keep) ? [keep] : [];
+    sel.innerHTML = `<option value="">Select…</option>${presets.map(l => `<option>${esc(l)}</option>`).join('')}`
+      + (custom.length || extra.length ? `<optgroup label="Added lenses">${[...custom, ...extra].map(l => `<option>${esc(l)}</option>`).join('')}</optgroup>` : '')
+      + `<option value="${NEW_LENS}">+ ADD NEW…</option>`;
+    sel.value = keep || '';
+    $('#f-lens-new').hidden = true; $('#f-lens-new').value = '';
   }
   function resetFixtureForm() {
     editingFixture = null;
     $('#f-form').reset();
+    renderLensOptions('');
     $('#f-submit').textContent = '+ Save fixture';
     $('#f-cancel').hidden = true;
   }
   function renderFixtures() {
     const q = $('#f-search').value.trim().toLowerCase();
-    const list = D.fixtures.filter(f => !q || `${f.name} ${f.size} ${f.mounting_type}`.toLowerCase().includes(q));
-    $('#count-fixtures').textContent = D.fixtures.length;
+    const showArch = $('#f-show-archived').checked;
+    const active = D.fixtures.filter(f => !f.archived);
+    const archivedN = D.fixtures.length - active.length;
+    $('#f-archived-count').textContent = archivedN ? `(${archivedN})` : '';
+    const list = D.fixtures.filter(f => (showArch || !f.archived) && (!q || `${f.name} ${f.size} ${f.mounting_type} ${f.lens}`.toLowerCase().includes(q)));
+    $('#count-fixtures').textContent = active.length;
     $('#subtitle-fixtures-list').textContent = `Saved fixtures (${list.length})`;
+    if (!editingFixture && document.activeElement !== $('#f-lens') && $('#f-lens').value !== NEW_LENS) renderLensOptions($('#f-lens').value);
     if (!list.length) { $('#f-list').innerHTML = `<p class="empty">${D.fixtures.length ? 'No fixtures match.' : 'No fixtures yet.'}</p>`; return; }
-    $('#f-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Length / Size</th><th>Type</th><th>Mounting</th><th>Planned min/item</th><th>Current min/item (history)</th><th></th></tr></thead><tbody>
-      ${list.map(f => `<tr><td><b>${esc(f.name)}</b></td><td>${esc(f.size || '-')}</td><td>${f.ind ? '<span class="badge">IND</span>' : f.run ? '<span class="badge">RUN</span>' : '-'}</td>
-        <td>${esc(f.mounting_type || '-')}</td><td>${f.time_per_item != null ? esc(f.time_per_item) : '<span class="muted">-</span>'}</td>
-        <td>${f.history ? `<b style="color:var(--orange-dark)">${esc(f.history.avg_minutes)}</b> <span class="small muted">from ${f.history.total_qty} made in ${f.history.runs} runs</span>` : '<span class="muted small">No history yet</span>'}</td>
-        <td><button class="btn sm ghost" data-act="edit" data-id="${f.id}">Edit</button></td></tr>`).join('')}</tbody></table></div>`;
+    $('#f-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Size</th><th>Type / Mounting</th><th>Lens</th><th>Min / item <span class="small muted" style="font-weight:400">planned · history</span></th><th></th></tr></thead><tbody>
+      ${list.map(f => `<tr class="${f.archived ? 'archived-row' : ''}"><td><b>${esc(f.name)}</b>${f.archived ? ' <span class="badge muted-badge">ARCHIVED</span>' : ''}</td><td>${esc(f.size || '-')}</td>
+        <td>${f.ind ? '<span class="badge">IND</span> ' : f.run ? '<span class="badge">RUN</span> ' : ''}${esc(f.mounting_type || (f.ind || f.run ? '' : '-'))}</td>
+        <td>${f.lens ? `<span class="badge lens">${esc(f.lens)}</span>` : '-'}</td>
+        <td>${f.time_per_item == null && !f.history ? '<span class="muted">-</span>' : `${f.time_per_item != null ? `<b>${esc(f.time_per_item)}</b>` : '<span class="muted">-</span>'} · ${f.history ? `<b style="color:var(--orange-dark)" title="from ${f.history.total_qty} made in ${f.history.runs} runs">${esc(f.history.avg_minutes)}</b> <span class="small muted">(${f.history.total_qty} made)</span>` : '<span class="muted small" title="No history yet">-</span>'}`}</td>
+        <td class="row-actions"><div class="row-acts"><button class="btn sm ghost" data-act="edit" data-id="${f.id}">Edit</button>
+          ${f.archived ? `<button class="btn sm ghost" data-act="restore" data-id="${f.id}">Restore</button>` : `<button class="btn sm ghost" data-act="archive" data-id="${f.id}">Archive</button>`}
+          <button class="btn sm danger" data-act="delete" data-id="${f.id}" ${f.used_in_jobs ? `title="Used in ${f.used_in_jobs} job(s): archive instead"` : 'title="Delete permanently"'}>Delete</button></div></td></tr>`).join('')}</tbody></table></div>`;
   }
 
   // =================== JOBS ===================
@@ -476,16 +564,16 @@
     $('#j-crew').innerHTML = `<option value="">No crew</option>` + crews.map(c => `<option value="${c.id}">${esc(c.name)}${c.leader_name ? ` (lead: ${esc(c.leader_name)})` : ''}</option>`).join('');
     if ([...$('#j-worker').options].some(o => o.value === keepW)) $('#j-worker').value = keepW;
     if ([...$('#j-crew').options].some(o => o.value === keepC)) $('#j-crew').value = keepC;
-    // drop lines whose fixture vanished (should not happen; fixtures are never deleted)
+    // drop lines whose fixture was deleted
     jobLines = jobLines.filter(l => D.fixtures.some(fx => fx.id === l.fixture_id));
     renderFixtureOptions(); renderLines();
   }
   function renderFixtureOptions() {
     const q = $('#j-fix-search').value.trim().toLowerCase();
     const picked = new Set(jobLines.map(l => l.fixture_id));
-    const list = D.fixtures.filter(f => !q || fixLabel(f).toLowerCase().includes(q));
+    const list = D.fixtures.filter(f => (!f.archived || picked.has(f.id)) && (!q || fixLabel(f).toLowerCase().includes(q)));
     $('#j-fix-options').innerHTML = list.length ? list.map(f => `<label><input type="checkbox" value="${f.id}" ${picked.has(f.id) ? 'checked' : ''}>
-      <span>${esc(fixLabel(f))} <span class="small muted">${[f.ind ? 'IND' : f.run ? 'RUN' : '', f.mounting_type].filter(Boolean).join(' · ')}</span></span></label>`).join('')
+      <span>${esc(fixLabel(f))} <span class="small muted">${[f.ind ? 'IND' : f.run ? 'RUN' : '', f.mounting_type, f.lens, f.archived ? 'archived' : ''].filter(Boolean).join(' · ')}</span></span></label>`).join('')
       : `<p class="empty">${D.fixtures.length ? 'No match.' : 'The Fixture Library is empty. Add fixtures first.'}</p>`;
     $('#j-multi-label').textContent = jobLines.length ? `${jobLines.length} fixture${jobLines.length > 1 ? 's' : ''} picked` : 'Select fixtures…';
   }

@@ -8,6 +8,7 @@ const { parseCSV, toCSV } = require('./csv');
 
 const APP_VERSION = '2.0.0';
 const MOUNTING_TYPES = ['Pendant', 'Surface Mount', 'Wall Mount', 'Recessed'];
+const LENS_PRESETS = ['FLUSH', 'REGRESSED', 'DROPPED', 'BATWING', 'ASYMMETRIC', 'STRETCH', 'CUSTOM'];
 const SESSION_DAYS = 30;
 const MAX_BACKDATE_MS = 48 * 3600 * 1000; // offline actions may be replayed up to 48h later
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;   // photos are stored in the database
@@ -203,9 +204,17 @@ function createApp(opts = {}) {
 
   async function listFixtures(x) {
     const hist = await fixtureHistory(x);
+    const used = new Map((await x.all('SELECT fixture_id, COUNT(DISTINCT job_id)::int n FROM job_items GROUP BY fixture_id')).map(r => [r.fixture_id, r.n]));
     return (await x.all('SELECT * FROM fixtures ORDER BY lower(name), lower(size)')).map(f => ({
-      ...f, ind: !!f.ind, run: !!f.run, history: hist.get(f.id) || null,
+      ...f, ind: !!f.ind, run: !!f.run, archived: !!f.archived, used_in_jobs: used.get(f.id) || 0, history: hist.get(f.id) || null,
     }));
+  }
+  async function listLenses(x) {
+    const custom = (await x.all('SELECT name FROM lens_types ORDER BY name')).map(r => r.name).filter(n => !LENS_PRESETS.includes(n));
+    return { presets: LENS_PRESETS, custom };
+  }
+  async function registerLens(x, lens) {
+    if (lens && !LENS_PRESETS.includes(lens)) await x.run('INSERT INTO lens_types(name,created_at) VALUES (?,?) ON CONFLICT (name) DO NOTHING', [lens, now()]);
   }
 
   function fixtureInput(b) {
@@ -220,7 +229,8 @@ function createApp(opts = {}) {
       if (!m) throw bad(`Mounting type must be one of: ${MOUNTING_TYPES.join(', ')}`);
       mounting = m;
     }
-    return { name, size, ind: ind ? 1 : 0, run: run ? 1 : 0, mounting_type: mounting, time_per_item: optNum(b.time_per_item, 'Time per item') };
+    const lens = str(b.lens, 40).replace(/\s+/g, ' ').toUpperCase();
+    return { name, size, ind: ind ? 1 : 0, run: run ? 1 : 0, mounting_type: mounting, lens, time_per_item: optNum(b.time_per_item, 'Time per item') };
   }
 
   // ---------- jobs ----------
@@ -661,8 +671,8 @@ function createApp(opts = {}) {
           archived: c.archived ? 'yes' : 'no', open_jobs: c.open_jobs, created: iso(c.created_at) })));
     }
     if (type === 'fixtures') {
-      return toCSV(['name', 'size', 'type', 'mounting_type', 'time_per_item_min', 'history_min_per_item', 'history_items_made'],
-        (await listFixtures(x)).map(f => ({ name: f.name, size: f.size, type: f.ind ? 'IND' : f.run ? 'RUN' : '', mounting_type: f.mounting_type,
+      return toCSV(['name', 'size', 'type', 'mounting_type', 'lens', 'archived', 'time_per_item_min', 'history_min_per_item', 'history_items_made'],
+        (await listFixtures(x)).map(f => ({ name: f.name, size: f.size, type: f.ind ? 'IND' : f.run ? 'RUN' : '', mounting_type: f.mounting_type, lens: f.lens, archived: f.archived ? 'yes' : 'no',
           time_per_item_min: f.time_per_item ?? '', history_min_per_item: f.history ? f.history.avg_minutes : '', history_items_made: f.history ? f.history.total_qty : '' })));
     }
     if (type === 'jobs') {
@@ -788,20 +798,24 @@ function createApp(opts = {}) {
       const input = fixtureInput({
         name: row.name || row.fixture_name || row.fixture, size: row.size || row.length || row.length_diameter_size || row.length_size,
         ind: row.ind !== undefined ? row.ind : typeCol === 'IND', run: row.run !== undefined ? row.run : typeCol === 'RUN',
-        mounting_type: row.mounting_type || row.mounting,
+        mounting_type: row.mounting_type || row.mounting, lens: row.lens,
         time_per_item: row.time_per_item_min ?? row.time_per_item,
       });
+      const archived = row.archived !== undefined && row.archived !== '' ? (truthy(row.archived) ? 1 : 0) : null;
+      await registerLens(x, input.lens);
       const existing = await x.one('SELECT * FROM fixtures WHERE lower(name)=lower(?) AND lower(size)=lower(?)', [input.name, input.size]);
       const t = now();
       if (existing) {
-        const same = existing.ind === input.ind && existing.run === input.run && existing.mounting_type === input.mounting_type && existing.time_per_item === input.time_per_item;
+        const arch = archived ?? existing.archived;
+        const same = existing.ind === input.ind && existing.run === input.run && existing.mounting_type === input.mounting_type
+          && existing.lens === input.lens && existing.time_per_item === input.time_per_item && existing.archived === arch;
         if (same) { result.skipped++; return; }
-        await x.run('UPDATE fixtures SET ind=?, run=?, mounting_type=?, time_per_item=?, updated_at=? WHERE id=?',
-          [input.ind, input.run, input.mounting_type, input.time_per_item, t, existing.id]);
+        await x.run('UPDATE fixtures SET ind=?, run=?, mounting_type=?, lens=?, archived=?, time_per_item=?, updated_at=? WHERE id=?',
+          [input.ind, input.run, input.mounting_type, input.lens, arch, input.time_per_item, t, existing.id]);
         result.updated++;
       } else {
-        await x.run('INSERT INTO fixtures(name,size,ind,run,mounting_type,time_per_item,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
-          [input.name, input.size, input.ind, input.run, input.mounting_type, input.time_per_item, t, t]);
+        await x.run('INSERT INTO fixtures(name,size,ind,run,mounting_type,lens,archived,time_per_item,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+          [input.name, input.size, input.ind, input.run, input.mounting_type, input.lens, archived ?? 0, input.time_per_item, t, t]);
         result.created++;
       }
     } else if (type === 'jobs') {
@@ -1067,20 +1081,44 @@ function createApp(opts = {}) {
 
   // ---- fixtures ----
   app.get('/api/fixtures', auth, wrap(() => listFixtures(db)));
+  app.get('/api/fixtures/lenses', auth, wrap(() => listLenses(db)));
   app.post('/api/fixtures', admin, wrap(async (req) => {
     const f = fixtureInput(req.body || {});
     const t = now();
-    const row = await db.one('INSERT INTO fixtures(name,size,ind,run,mounting_type,time_per_item,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id',
-      [f.name, f.size, f.ind, f.run, f.mounting_type, f.time_per_item, t, t]);
-    return (await listFixtures(db)).find(v => v.id === row.id);
-  }));
-  app.put('/api/fixtures/:id', admin, wrap(async (req) => {
-    const id = Number(req.params.id);
-    if (!(await fixtureById(db, id))) throw new HttpError(404, 'Fixture not found');
-    const f = fixtureInput(req.body || {});
-    await db.run('UPDATE fixtures SET name=?, size=?, ind=?, run=?, mounting_type=?, time_per_item=?, updated_at=? WHERE id=?',
-      [f.name, f.size, f.ind, f.run, f.mounting_type, f.time_per_item, now(), id]);
+    const id = await tx(async (x) => {
+      await registerLens(x, f.lens);
+      return (await x.one('INSERT INTO fixtures(name,size,ind,run,mounting_type,lens,time_per_item,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',
+        [f.name, f.size, f.ind, f.run, f.mounting_type, f.lens, f.time_per_item, t, t])).id;
+    });
     return (await listFixtures(db)).find(v => v.id === id);
+  }));
+  const fixtureParam = async (req) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || !(await fixtureById(db, id))) throw new HttpError(404, 'Fixture not found');
+    return id;
+  };
+  app.put('/api/fixtures/:id', admin, wrap(async (req) => {
+    const id = await fixtureParam(req);
+    const f = fixtureInput(req.body || {});
+    await tx(async (x) => {
+      await registerLens(x, f.lens);
+      await x.run('UPDATE fixtures SET name=?, size=?, ind=?, run=?, mounting_type=?, lens=?, time_per_item=?, updated_at=? WHERE id=?',
+        [f.name, f.size, f.ind, f.run, f.mounting_type, f.lens, f.time_per_item, now(), id]);
+    });
+    return (await listFixtures(db)).find(v => v.id === id);
+  }));
+  app.post('/api/fixtures/:id/archive', admin, wrap(async (req) => {
+    const id = await fixtureParam(req);
+    const archived = req.body && req.body.archived !== undefined ? truthy(req.body.archived) : true;
+    await db.run('UPDATE fixtures SET archived=?, updated_at=? WHERE id=?', [archived ? 1 : 0, now(), id]);
+    return (await listFixtures(db)).find(v => v.id === id);
+  }));
+  app.delete('/api/fixtures/:id', admin, wrap(async (req) => {
+    const id = await fixtureParam(req);
+    const used = await db.one('SELECT COUNT(DISTINCT job_id)::int n FROM job_items WHERE fixture_id=?', [id]);
+    if (used.n) throw new HttpError(409, `This fixture is used in ${used.n} job${used.n > 1 ? 's' : ''}, so it can't be deleted without losing job history. Archive it instead.`);
+    await db.run('DELETE FROM fixtures WHERE id=?', [id]);
+    return { ok: true };
   }));
 
   // ---- jobs ----
@@ -1147,7 +1185,7 @@ function createApp(opts = {}) {
 
   // ---- full data backup (admin): every table as JSON ----
   app.get('/api/admin/backup', admin, wrap(async (req, res) => {
-    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'jobs', 'job_items', 'runs', 'run_participants'];
+    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants'];
     const out = { app: 'WIRECREW', version: APP_VERSION, exported_at: new Date().toISOString(), tables: {} };
     for (const t of tables) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     out.tables.users = out.tables.users.map(({ password_hash, ...u }) => u);

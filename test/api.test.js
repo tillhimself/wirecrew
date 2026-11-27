@@ -151,6 +151,26 @@ test('fixtures: fields, validation, IND or RUN', async () => {
   assert.equal(upd.time_per_item, 5);
 });
 
+test('fixtures: lens presets, add new lens, archive, delete', async () => {
+  const lenses = ok(await A.get('/api/fixtures/lenses'));
+  assert.deepEqual(lenses.presets, ['FLUSH', 'REGRESSED', 'DROPPED', 'BATWING', 'ASYMMETRIC', 'STRETCH', 'CUSTOM']);
+  const a = ok(await A.post('/api/fixtures', { name: 'Linear Pendant', size: '8ft', lens: 'batwing' }));
+  assert.equal(a.lens, 'BATWING');
+  const b = ok(await A.post('/api/fixtures', { name: 'Wall Washer', size: '2ft', lens: 'wall  wash' }));
+  assert.equal(b.lens, 'WALL WASH');
+  assert.ok(ok(await A.get('/api/fixtures/lenses')).custom.includes('WALL WASH'), 'new lens is remembered');
+  assert.equal((await new Client().post('/api/fixtures', { name: 'X' })).status, 401);
+  const arch = ok(await A.post(`/api/fixtures/${a.id}/archive`, { archived: true }));
+  assert.equal(arch.archived, true);
+  assert.equal(ok(await A.post(`/api/fixtures/${a.id}/archive`, { archived: false })).archived, false);
+  ok(await A.req('DELETE', `/api/fixtures/${b.id}`, {}));
+  assert.ok(!ok(await A.get('/api/fixtures')).some(f => f.id === b.id));
+  assert.equal((await A.req('DELETE', `/api/fixtures/${b.id}`, {})).status, 404);
+  ok(await A.req('DELETE', `/api/fixtures/${a.id}`, {}));
+  const csv = (await A.get('/api/export/fixtures')).data;
+  assert.match(csv.split('\n')[0], /lens/);
+});
+
 test('jobs: multi fixture with qty, worker must be crewless, planned time estimate', async () => {
   const j = ok(await A.post('/api/jobs', { name: 'Lobby Lights', so_number: 'SO-1001', description: 'Main lobby',
     items: [{ fixture_id: S.f1, qty: 10 }, { fixture_id: S.f2, qty: 4 }], crew_id: S.crewA }));
@@ -389,11 +409,12 @@ test('archive crew releases members and keeps the crew', async () => {
   ok(await A.put(`/api/crews/${ci.id}`, { name: ci.name, archived: false }));
 });
 
-test('nothing is ever deleted: no DELETE routes', async () => {
-  for (const u of ['/api/workers/1', '/api/crews/1', '/api/fixtures/1', '/api/jobs/1']) {
+test('history is never deleted: no DELETE routes except unused fixtures', async () => {
+  for (const u of ['/api/workers/1', '/api/crews/1', '/api/jobs/1']) {
     const r = await A.req('DELETE', u, {});
     assert.equal(r.status, 404);
   }
+  assert.equal((await A.req('DELETE', `/api/fixtures/${S.f1}`, {})).status, 409, 'fixture used in jobs cannot be deleted');
 });
 
 test('login throttling', async () => {

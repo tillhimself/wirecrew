@@ -4,7 +4,7 @@
 //  - Local / tests: no URL set -> embedded Postgres (PGlite) stored in DATA_DIR (or in memory).
 // SQL is written with `?` placeholders; they are converted to $1, $2 ... here.
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function toPg(sql) {
   let i = 0;
@@ -62,6 +62,12 @@ const SCHEMA = `
     time_per_item DOUBLE PRECISION,
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
+  );
+  ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS lens TEXT NOT NULL DEFAULT '';
+  ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE IF NOT EXISTS lens_types (
+    name TEXT PRIMARY KEY,
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS jobs (
