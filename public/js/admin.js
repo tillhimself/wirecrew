@@ -690,6 +690,16 @@
         <div class="progress"><span style="width:${j.progress}%"></span></div>
         ${j.running ? '' : `<select data-move-job="${j.id}" aria-label="Move job">${jobOpts(crewId)}</select>`}</div>`;
     const chev = App.CHEV;
+    // Always visible, folded or not: leader, assigned job, planned/logged, worker count.
+    const crewSummary = (c) => {
+      const j = c.jobs[0];
+      const job = j ? `${j.so_number ? `<b class="sum-so">SO# ${esc(j.so_number)}</b> ` : ''}${esc(j.name)}${c.jobs.length > 1 ? ` <span class="sum-more">+${c.jobs.length - 1} more</span>` : ''}` : '<span class="muted">None</span>';
+      return `<dl class="crew-sum">
+        <dt>Lead</dt><dd>${c.leader_name ? esc(c.leader_name) : '<span class="muted">None</span>'}</dd>
+        <dt>Job</dt><dd>${job}</dd>
+        <dt title="Planned / logged time">Plan / Log</dt><dd>${fmtMin(c.planned_minutes)} <span class="muted">/</span> <b class="sum-logged">${fmtMin(c.logged_minutes)}</b></dd>
+        <dt>Workers</dt><dd>${c.members.length}</dd></dl>`;
+    };
 
     // ---- Crews & worker pool (each column folds on its own) ----
     $('#board').innerHTML = `
@@ -702,10 +712,10 @@
         </div>
       </div>
       ${board.crews.map(c => `<div class="col" data-crew="${c.id}">
-        <div class="col-head" data-fold="bcol-${c.id}">${chev}<h3>${esc(c.name)}</h3><span class="badge">${c.members.length}</span>${c.jobs.some(j => j.running) ? '<span class="dot on" title="Timer running"></span>' : ''}</div>
+        <div class="col-head" data-fold="bcol-${c.id}">${chev}<h3>${esc(c.name)}</h3><span class="badge" title="Workers in this crew">${c.members.length}</span>${c.jobs.some(j => j.running) ? '<span class="dot on" title="Timer running"></span>' : ''}</div>
+        ${crewSummary(c)}
         <div class="col-body">
-          <div class="stats">Lead: ${esc(c.leader_name || 'none')}<br>Planned ${fmtMin(c.planned_minutes)} · logged ${fmtMin(c.logged_minutes)}<br>
-          Left: <b>${fmtMin(c.remaining_minutes)}</b>${c.load_per_person != null ? ` · ${fmtMin(c.load_per_person)} per person` : ''}</div>
+          <div class="stats">Left: <b>${fmtMin(c.remaining_minutes)}</b>${c.load_per_person != null ? ` · ${fmtMin(c.load_per_person)} per person` : ''}</div>
           <div class="load" title="Remaining work per person"><span style="width:${Math.min(100, ((c.load_per_person || 0) / maxLoad) * 100)}%"></span></div>
           <div class="col-section">People</div>
           ${c.members.map(p => person(p, c.id, c.leader_id)).join('') || '<p class="empty small">Drop people here.</p>'}
