@@ -825,11 +825,11 @@ function createApp(opts = {}) {
     next();
   });
   function hashToken(t) { return crypto.createHash('sha256').update(t).digest('hex'); }
-  function setSession(res, userId) {
+  function setSession(req, res, userId) {
     const token = crypto.randomBytes(32).toString('hex');
     db.prepare('INSERT INTO sessions(token,user_id,expires_at) VALUES (?,?,?)').run(hashToken(token), userId, now() + SESSION_DAYS * 86400000);
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
-    res.set('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secureCookie ? '; Secure' : ''}`);
+    res.set('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${(secureCookie || req.secure) ? '; Secure' : ''}`);
   }
   const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, username: u.username, must_change_password: !!u.temp_password, crew: u.role === 'admin' ? null : crewOf(u.id) });
 
@@ -875,7 +875,7 @@ function createApp(opts = {}) {
     if (!u || !bcrypt.compareSync(password, u.password_hash)) { failed(key); throw new HttpError(401, 'Wrong username or password'); }
     if (!u.active) throw new HttpError(403, 'This account is deactivated. Ask your admin.');
     attempts.delete(key);
-    setSession(res, u.id);
+    setSession(req, res, u.id);
     return { user: publicUser(u) };
   }));
   app.post('/api/logout', wrap((req, res) => {
