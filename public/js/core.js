@@ -174,6 +174,7 @@ App.shell = function (active) {
       <span class="tagline">${App.TAGLINE}</span>
       <nav class="nav">
         ${links.map(([href, label]) => `<a href="${href}" data-link class="${active === href ? 'active' : ''}">${label}</a>`).join('')}
+        ${u.role === 'admin' ? '<a href="/api/admin/backup" download title="Download a full copy of all data (JSON)">⬇ Backup</a>' : ''}
         <span class="who">${App.esc(u.name)} · ${App.roleLabel(u.role)}</span>
         <button id="logout">Sign out</button>
       </nav>

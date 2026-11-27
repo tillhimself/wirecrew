@@ -30,7 +30,6 @@
   App.routes['/admin'] = function () {
     const v = App.shell('/admin');
     v.innerHTML = `
-      <div class="kpis" id="kpis"></div>
       ${moduleBox('workers', 'MASTER WORKER POOL', `
         <form id="w-form" class="grid" autocomplete="off">
           <label class="field">Name<input type="text" name="name" maxlength="100" required placeholder="Full name"></label>
@@ -91,7 +90,7 @@
         <div class="toolbar"><span class="muted small">Drag a name onto another crew or back to the Worker Pool. On a tablet, use the small menu on each name. Time already logged stays with the old crew; new time counts for the new crew from the moment of the move.</span><span class="grow"></span>
           <input type="search" class="search" id="b-search" placeholder="Highlight a person, job or SO#"></div>
         ${subBox('board-stats', 'Stats &amp; charts', `
-          <div class="kpis" id="b-kpis"></div>
+          <div class="stat-grid" id="b-kpis"></div>
           ${subBox('board-chart-crew', 'Planned vs logged time by crew', '<div id="b-chart-crew"></div>')}
           ${subBox('board-chart-load', 'Remaining work per person, by crew', '<div id="b-chart-load"></div>')}
           ${subBox('board-chart-progress', 'Progress by job (items finished)', '<div id="b-chart-progress"></div>')}
@@ -151,7 +150,7 @@
       const [workers, crews, fixtures, jobs, assignable] = await Promise.all([
         api('GET', '/api/workers'), api('GET', '/api/crews'), api('GET', '/api/fixtures'), api('GET', '/api/jobs'), api('GET', '/api/jobs/assignable-workers')]);
       Object.assign(D, { workers, crews, fixtures, jobs, assignable });
-      renderKpis(); renderWorkers(); renderCrews(); renderCrewForm(); renderFixtures(); renderJobForm(); renderJobs();
+      renderWorkers(); renderCrews(); renderCrewForm(); renderFixtures(); renderJobForm(); renderJobs();
       if (!$('#mod-board').classList.contains('folded')) loadBoard();
       if (!$('#mod-timers').classList.contains('folded')) loadTimers();
       if (!$('#mod-reports').classList.contains('folded') && !quiet) loadReports();
@@ -159,21 +158,7 @@
   }
   App.reloadAdmin = loadAll;
 
-  function renderKpis() {
-    const open = D.jobs.filter(j => j.status !== 'done');
-    const running = D.jobs.filter(j => j.running).length;
-    const planned = open.reduce((s, j) => s + (j.planned_minutes || 0), 0);
-    const logged = open.reduce((s, j) => s + j.logged_minutes, 0);
-    $('#kpis').innerHTML = [
-      [D.workers.filter(w => w.active).length, 'Active people'],
-      [D.crews.filter(c => !c.archived).length, 'Crews'],
-      [D.fixtures.length, 'Fixtures'],
-      [open.length, 'Open jobs'],
-      [running, 'Timers running'],
-      [fmtMin(planned - logged), 'Remaining planned time'],
-    ].map(([b, s]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')
-      + `<div class="kpi" style="display:flex;align-items:center;justify-content:center"><a class="btn ghost sm" href="/api/admin/backup" download title="Download a full copy of all data (JSON)">⬇ Full data backup</a></div>`;
-  }
+
 
   // =================== MASTER WORKER POOL ===================
   function bindWorkers() {
@@ -662,15 +647,16 @@
   }
   function renderBoardStats() {
     const s = board.stats;
+    // Dark-teal frames = totals and plan; orange frames = live / today / needs attention.
     const tiles = [
-      [s.open_jobs, 'Open jobs'], [s.running_jobs, 'Timers running'],
-      [`${s.people_on_timer}/${s.people_in_crews + s.people_in_pool}`, 'People on a timer'], [s.people_in_pool, 'In worker pool'],
-      [`${s.progress}%`, 'Overall progress'], [`${s.done_qty}/${s.total_qty}`, 'Items done (open jobs)'],
-      [fmtMin(s.planned_minutes), 'Planned'], [fmtMin(s.logged_minutes), 'Logged'], [fmtMin(s.remaining_minutes), 'Remaining'],
-      [fmtMin(s.minutes_today), 'Timer time today'], [s.items_today, 'Items made today'], [s.jobs_done_today, 'Jobs finished today'],
-      [s.jobs_over_plan, 'Jobs over plan'], [s.unassigned_jobs, 'Unassigned jobs'],
+      [s.open_jobs, 'Open jobs', 'teal'], [s.running_jobs, 'Timers running', 'orange'],
+      [`${s.people_on_timer}/${s.people_in_crews + s.people_in_pool}`, 'People on a timer', 'orange'], [s.people_in_pool, 'In worker pool', 'teal'],
+      [`${s.progress}%`, 'Overall progress', 'teal'], [`${s.done_qty}/${s.total_qty}`, 'Items done (open jobs)', 'teal'],
+      [fmtMin(s.planned_minutes), 'Planned', 'teal'], [fmtMin(s.logged_minutes), 'Logged', 'teal'], [fmtMin(s.remaining_minutes), 'Remaining', s.remaining_minutes < 0 ? 'orange' : 'teal'],
+      [fmtMin(s.minutes_today), 'Timer time today', 'orange'], [s.items_today, 'Items made today', 'orange'], [s.jobs_done_today, 'Jobs finished today', 'orange'],
+      [s.jobs_over_plan, 'Jobs over plan', 'orange'], [s.unassigned_jobs, 'Unassigned jobs', 'orange'],
     ];
-    $('#b-kpis').innerHTML = tiles.map(([b, l]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(l)}</span></div>`).join('');
+    $('#b-kpis').innerHTML = tiles.map(([b, l, c]) => `<div class="stat ${c}"><span class="stat-label">${esc(l)}</span><b class="stat-value">${esc(b)}</b></div>`).join('');
     $('#b-chart-crew').innerHTML = hbar(board.crews.map(c => ({ label: c.name, values: [
       { v: c.planned_minutes, cls: 'planned', text: `planned ${fmtMin(c.planned_minutes)}` },
       { v: c.logged_minutes, cls: 'logged', text: `logged ${fmtMin(c.logged_minutes)}` }] })),
