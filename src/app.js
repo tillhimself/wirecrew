@@ -558,7 +558,66 @@ function createApp(opts = {}) {
         };
       }),
       individual_jobs: openJobs.filter(j => !j.crew_id).map(j => ({ id: j.id, name: j.name, so_number: j.so_number, worker_id: j.worker_id, worker_name: j.worker_name, progress: j.progress, running: j.running, remaining_minutes: j.remaining_minutes })),
+      timelines: await jobTimelines(x, openJobs),
+      stats: await boardStats(x, { crews, members, pool, openJobs, runningPeople }),
       updated_at: now(),
+    };
+  }
+
+  // Job timelines for the board: planned vs logged per job and per item, plus first start / last activity.
+  async function jobTimelines(x, openJobs) {
+    if (!openJobs.length) return [];
+    const ids = openJobs.map(j => j.id);
+    const spans = await x.all(`SELECT job_id, MIN(started_at) first_start, MAX(COALESCE(ended_at, ?)) last_activity, COUNT(*)::int runs
+                               FROM runs WHERE job_id = ANY(?::int[]) GROUP BY job_id`, [now(), ids]);
+    return openJobs.map(j => {
+      const sp = spans.find(v => v.job_id === j.id) || {};
+      return {
+        id: j.id, name: j.name, so_number: j.so_number, status: j.status,
+        crew_id: j.crew_id, crew_name: j.crew_name, worker_id: j.worker_id, worker_name: j.worker_name,
+        created_at: j.created_at, first_start: sp.first_start || null, last_activity: sp.last_activity || null, runs: sp.runs || 0,
+        planned_minutes: j.planned_minutes, logged_minutes: j.logged_minutes, remaining_minutes: j.remaining_minutes,
+        total_qty: j.total_qty, done_qty: j.done_qty, progress: j.progress, running: j.running,
+        items: j.items.map(i => ({
+          id: i.id, label: `${i.fixture_name}${i.fixture_size ? ` (${i.fixture_size})` : ''}`, type: i.type,
+          qty: i.qty, qty_done: Math.min(i.qty_done, i.qty), done: i.done,
+          planned_minutes: i.planned_minutes, logged_minutes: i.logged_minutes, minutes_per_item: i.minutes_per_item,
+          running: !!i.running_run,
+        })),
+      };
+    });
+  }
+
+  // Headline numbers for the board.
+  async function boardStats(x, { crews, members, pool, openJobs, runningPeople }) {
+    const t = now();
+    const today = dayKey(t);
+    const recent = await x.all(`SELECT r.started_at, r.ended_at, r.qty_completed FROM runs r WHERE r.ended_at IS NULL OR r.ended_at > ?`, [t - 36 * 3600000]);
+    let minutesToday = 0, itemsToday = 0;
+    for (const r of recent) {
+      if (dayKey(r.ended_at || t) !== today) continue;
+      minutesToday += ((r.ended_at || t) - r.started_at) / 60000;
+      itemsToday += r.qty_completed || 0;
+    }
+    const doneToday = (await x.all(`SELECT completed_at FROM jobs WHERE status='done' AND completed_at > ?`, [t - 36 * 3600000]))
+      .filter(j => dayKey(j.completed_at) === today).length;
+    const planned = openJobs.reduce((s, j) => s + (j.planned_minutes || 0), 0);
+    const logged = openJobs.reduce((s, j) => s + j.logged_minutes, 0);
+    const totalQty = openJobs.reduce((s, j) => s + j.total_qty, 0);
+    const doneQty = openJobs.reduce((s, j) => s + j.done_qty, 0);
+    const overPlan = openJobs.filter(j => j.planned_minutes != null && j.logged_minutes > j.planned_minutes).length;
+    return {
+      crews: crews.length,
+      people_in_crews: members.length,
+      people_in_pool: pool.length,
+      people_on_timer: runningPeople.size,
+      open_jobs: openJobs.length,
+      running_jobs: openJobs.filter(j => j.running).length,
+      jobs_over_plan: overPlan,
+      unassigned_jobs: openJobs.filter(j => !j.crew_id && !j.worker_id).length,
+      planned_minutes: round2(planned), logged_minutes: round2(logged), remaining_minutes: round2(planned - logged),
+      total_qty: totalQty, done_qty: doneQty, progress: totalQty ? Math.round((doneQty / totalQty) * 100) : 0,
+      minutes_today: round2(minutesToday), items_today: itemsToday, jobs_done_today: doneToday,
     };
   }
 

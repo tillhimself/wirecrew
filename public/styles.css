@@ -82,7 +82,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 20px; }
 .mod-head h2 { margin: 0; font-size: 16px; letter-spacing: .1em; font-weight: 800; }
 .mod-head .count { background: var(--orange); color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; }
 .chev { width: 18px; height: 18px; transition: transform .15s; flex: none; }
-.folded > .mod-head .chev, .folded > .sub-head .chev { transform: rotate(-90deg); }
+.folded > .mod-head .chev, .folded > .sub-head .chev, .folded > .col-head .chev, .folded > .tl-head .chev { transform: rotate(-90deg); }
 .mod-head .spacer { flex: 1; }
 .mod-body { padding: 18px; }
 .folded > .mod-body, .folded > .sub-body { display: none; }
@@ -274,3 +274,48 @@ body.tv-mode { background: var(--teal-950); }
   .topbar, .banner, .actions, .toolbar, .btn { display: none !important; }
   .folded > .mod-body, .folded > .sub-body { display: block !important; }
 }
+
+/* ---------- board: foldable columns, highlights, SO# ---------- */
+.col-head { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-bottom: 4px; }
+.col-head h3 { margin: 0; flex: 1; font-size: 15px; color: var(--teal-800); }
+.folded > .col-body { display: none; }
+.col.folded { width: 190px; min-width: 190px; }
+.person.hit, .jobmini.hit, .tl-card.hit { outline: 3px solid var(--orange); outline-offset: 1px; }
+.jobmini .so { font-size: 17px; font-weight: 900; letter-spacing: .03em; color: var(--orange-light); line-height: 1.15; }
+.jobmini .jn { font-size: 12px; font-weight: 600; }
+
+/* ---------- board: charts ---------- */
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
+.legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+.legend i.planned, .hbar.planned { background: #1a9a95; }
+.legend i.logged, .hbar.logged { background: #f2811d; }
+.legend i.over { background: #c2412d; }
+.hchart { display: flex; flex-direction: column; gap: 8px; }
+.hrow { display: grid; grid-template-columns: minmax(90px, 220px) 1fr; gap: 10px; align-items: center; }
+.hlabel { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbars { display: flex; flex-direction: column; gap: 2px; }
+.hbar-line { display: flex; align-items: center; gap: 8px; min-height: 14px; }
+.hbar { display: block; height: 12px; border-radius: 0 4px 4px 0; flex: none; max-width: 75%; }
+.hval { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hbar-line:hover .hbar { filter: brightness(1.1); box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--teal-300); }
+
+/* ---------- board: job timelines ---------- */
+.tl-card { background: #fff; border: 1px solid var(--teal-200); border-left: 5px solid var(--teal-500); border-radius: 8px; margin-top: 8px; }
+.tl-card.is-running { border-left-color: var(--orange); }
+.tl-head { display: grid; grid-template-columns: 18px minmax(160px, 260px) 1fr; gap: 12px; align-items: center; padding: 10px 12px; cursor: pointer; user-select: none; }
+.tl-so { font-size: 22px; font-weight: 900; color: var(--teal-900); letter-spacing: .02em; line-height: 1.1; }
+.tl-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+.tl-crew { font-size: 12px; color: var(--muted); }
+.tl-track { position: relative; height: 18px; background: var(--teal-50); border: 1px solid var(--teal-100); border-radius: 5px; overflow: hidden; }
+.tl-plan { position: absolute; inset: 0 auto 0 0; background: #a6e0da; border-right: 2px solid #1a9a95; }
+.tl-done { position: absolute; top: 4px; bottom: 4px; left: 0; background: #f2811d; border-radius: 0 4px 4px 0; }
+.tl-done.over { background: #c2412d; }
+.tl-nums { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.tl-nums b { color: var(--teal-800); }
+.tl-nums b.neg { color: var(--red); }
+.live-tag { color: var(--orange-dark); font-weight: 800; font-size: 12px; letter-spacing: .05em; }
+.tl-body { padding: 0 14px 12px 42px; }
+.tl-meta { margin-bottom: 8px; }
+.tl-item { padding: 6px 0; border-top: 1px dashed var(--teal-100); }
+.tl-item-name { font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+@media (max-width: 760px) { .tl-head { grid-template-columns: 18px 1fr; } .tl-main { grid-column: 1 / -1; } }

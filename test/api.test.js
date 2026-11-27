@@ -294,6 +294,11 @@ test('reports: rollups per person and per fixture', async () => {
   assert.ok(Object.keys(maria.daily).length >= 1);
   assert.ok(Object.keys(maria.weekly).length >= 1);
   assert.ok(r.per_fixture.length >= 2);
+  const b = ok(await A.get('/api/board'));
+  assert.ok(b.stats && typeof b.stats.open_jobs === 'number' && typeof b.stats.items_today === 'number');
+  assert.ok(Array.isArray(b.timelines) && b.timelines.length > 0);
+  const tl = b.timelines.find(t => t.so_number === 'SO-1001');
+  assert.ok(tl && tl.items.length === 2 && tl.runs > 0 && tl.first_start);
   const tv = ok(await A.get('/api/tv'));
   assert.ok(Array.isArray(tv.jobs));
 });

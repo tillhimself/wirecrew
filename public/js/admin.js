@@ -89,8 +89,15 @@
       `)}
       ${moduleBox('board', 'LIVE TEAM REBALANCING &amp; JOB PROGRESS BOARD', `
         <div class="toolbar"><span class="muted small">Drag a name onto another crew or back to the Worker Pool. On a tablet, use the small menu on each name. Time already logged stays with the old crew; new time counts for the new crew from the moment of the move.</span><span class="grow"></span>
-          <input type="search" class="search" id="b-search" placeholder="Highlight a person"></div>
-        <div id="board" class="board"></div>
+          <input type="search" class="search" id="b-search" placeholder="Highlight a person, job or SO#"></div>
+        ${subBox('board-stats', 'Stats &amp; charts', `
+          <div class="kpis" id="b-kpis"></div>
+          ${subBox('board-chart-crew', 'Planned vs logged time by crew', '<div id="b-chart-crew"></div>')}
+          ${subBox('board-chart-load', 'Remaining work per person, by crew', '<div id="b-chart-load"></div>')}
+          ${subBox('board-chart-progress', 'Progress by job (items finished)', '<div id="b-chart-progress"></div>')}
+        `)}
+        ${subBox('board-crews', 'Crews &amp; worker pool', '<div id="board" class="board"></div>')}
+        ${subBox('board-timelines', 'Job timelines', '<div id="b-timelines"></div>')}
         <p class="muted small" id="b-updated"></p>
       `, { onopen: 'board-open' })}
       ${moduleBox('timers', 'RUNNING &amp; COMPLETED TIMERS', `
@@ -595,36 +602,120 @@
     if (dragging) { boardStale = true; return; } // never swap the DOM under a drag
     boardStale = false;
     const q = $('#b-search').value.trim().toLowerCase();
+    const hit = (txt) => q && String(txt || '').toLowerCase().includes(q);
     const crewOpts = (current) => `<option value="pool" ${current == null ? 'selected' : ''}>Pool</option>` + board.crews.map(c => `<option value="${c.id}" ${c.id === current ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-    const person = (p, crewId, leaderId) => `<div class="person ${p.id === leaderId ? 'lead' : ''}" draggable="true" data-drag="p:${p.id}" style="${q && p.name.toLowerCase().includes(q) ? 'outline:3px solid var(--orange)' : ''}">
+    const person = (p, crewId, leaderId) => `<div class="person ${p.id === leaderId ? 'lead' : ''} ${hit(p.name) ? 'hit' : ''}" draggable="true" data-drag="p:${p.id}">
         <span class="dot ${p.on_timer ? 'on' : ''}" title="${p.on_timer ? 'On a running timer' : 'Idle'}"></span>
         <span class="nm">${esc(p.name)}${p.id === leaderId ? ' ★' : ''}</span><span class="small muted">${p.role === 'leader' ? 'L' : 'W'}</span>
         <select data-move-person="${p.id}" aria-label="Move ${esc(p.name)}">${crewOpts(crewId)}</select></div>`;
     const maxLoad = Math.max(1, ...board.crews.map(c => c.load_per_person || 0));
     const jobOpts = (current) => `<option value="none" ${current == null ? 'selected' : ''}>No crew</option>` + board.crews.map(c => `<option value="${c.id}" ${c.id === current ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-    const jobMini = (j, crewId) => `<div class="jobmini" draggable="${j.running ? 'false' : 'true'}" data-drag="j:${j.id}" title="${j.running ? 'Timer running: stop it before moving this job' : 'Drag to another crew'}">
-        <b>${esc(j.name)}</b> ${j.so_number ? `<span class="small">SO# ${esc(j.so_number)}</span>` : ''} ${j.running ? '<span class="small" style="color:var(--orange-light)">● running</span>' : ''}
+    const jobMini = (j, crewId) => `<div class="jobmini ${hit(`${j.so_number} ${j.name}`) ? 'hit' : ''}" draggable="${j.running ? 'false' : 'true'}" data-drag="j:${j.id}" title="${j.running ? 'Timer running: stop it before moving this job' : 'Drag to another crew'}">
+        ${j.so_number ? `<div class="so">SO# ${esc(j.so_number)}</div>` : ''}
+        <div class="jn">${esc(j.name)} ${j.running ? '<span class="small" style="color:var(--orange-light)">● running</span>' : ''}</div>
         <div class="small">${j.progress}% · left ${fmtMin(j.remaining_minutes)}</div>
         <div class="progress"><span style="width:${j.progress}%"></span></div>
         ${j.running ? '' : `<select data-move-job="${j.id}" aria-label="Move job">${jobOpts(crewId)}</select>`}</div>`;
+    const chev = App.CHEV;
+
+    // ---- Crews & worker pool (each column folds on its own) ----
     $('#board').innerHTML = `
-      <div class="col pool" data-crew="pool"><h3>Worker Pool <span class="count badge">${board.pool.length}</span></h3>
-        <div class="stats">Not in any crew</div>
-        ${board.pool.map(p => person(p, null, null)).join('') || '<p class="empty">Everyone is in a crew.</p>'}
-        ${board.individual_jobs.length ? `<div class="col-section">Jobs without a crew</div>${board.individual_jobs.map(j => jobMini(j, null) + (j.worker_name ? `<div class="small muted" style="margin:-4px 0 6px 6px">→ ${esc(j.worker_name)}</div>` : '')).join('')}` : ''}
+      <div class="col pool" data-crew="pool">
+        <div class="col-head" data-fold="bcol-pool">${chev}<h3>Worker Pool</h3><span class="badge">${board.pool.length}</span></div>
+        <div class="col-body">
+          <div class="stats">Not in any crew</div>
+          ${board.pool.map(p => person(p, null, null)).join('') || '<p class="empty">Everyone is in a crew.</p>'}
+          ${board.individual_jobs.length ? `<div class="col-section">Jobs without a crew</div>${board.individual_jobs.map(j => jobMini(j, null) + (j.worker_name ? `<div class="small muted" style="margin:-4px 0 6px 6px">→ ${esc(j.worker_name)}</div>` : '')).join('')}` : ''}
+        </div>
       </div>
-      ${board.crews.map(c => `<div class="col" data-crew="${c.id}"><h3>${esc(c.name)} <span class="badge">${c.members.length}</span></h3>
-        <div class="stats">Lead: ${esc(c.leader_name || 'none')}<br>Planned ${fmtMin(c.planned_minutes)} · logged ${fmtMin(c.logged_minutes)}<br>
-        Left: <b>${fmtMin(c.remaining_minutes)}</b>${c.load_per_person != null ? ` · ${fmtMin(c.load_per_person)} per person` : ''}</div>
-        <div class="load" title="Remaining work per person"><span style="width:${Math.min(100, ((c.load_per_person || 0) / maxLoad) * 100)}%"></span></div>
-        <div class="col-section">People</div>
-        ${c.members.map(p => person(p, c.id, c.leader_id)).join('') || '<p class="empty small">Drop people here.</p>'}
-        <div class="col-section">Open jobs (${c.jobs.length})</div>
-        ${c.jobs.map(j => jobMini(j, c.id)).join('') || '<p class="empty small">No open jobs.</p>'}
+      ${board.crews.map(c => `<div class="col" data-crew="${c.id}">
+        <div class="col-head" data-fold="bcol-${c.id}">${chev}<h3>${esc(c.name)}</h3><span class="badge">${c.members.length}</span>${c.jobs.some(j => j.running) ? '<span class="dot on" title="Timer running"></span>' : ''}</div>
+        <div class="col-body">
+          <div class="stats">Lead: ${esc(c.leader_name || 'none')}<br>Planned ${fmtMin(c.planned_minutes)} · logged ${fmtMin(c.logged_minutes)}<br>
+          Left: <b>${fmtMin(c.remaining_minutes)}</b>${c.load_per_person != null ? ` · ${fmtMin(c.load_per_person)} per person` : ''}</div>
+          <div class="load" title="Remaining work per person"><span style="width:${Math.min(100, ((c.load_per_person || 0) / maxLoad) * 100)}%"></span></div>
+          <div class="col-section">People</div>
+          ${c.members.map(p => person(p, c.id, c.leader_id)).join('') || '<p class="empty small">Drop people here.</p>'}
+          <div class="col-section">Open jobs (${c.jobs.length})</div>
+          ${c.jobs.map(j => jobMini(j, c.id)).join('') || '<p class="empty small">No open jobs.</p>'}
+        </div>
       </div>`).join('')}
       ${board.crews.length ? '' : '<p class="empty">Create a crew to start rebalancing.</p>'}`;
+
+    renderBoardStats();
+    renderTimelines(hit);
+    App.bindFolds($('#mod-board'));
     $('#count-board').textContent = board.crews.length;
+    $('#subtitle-board-crews').textContent = `Crews & worker pool (${board.crews.length} crews, ${board.pool.length} in pool)`;
+    $('#subtitle-board-timelines').textContent = `Job timelines (${board.timelines.length} open)`;
     $('#b-updated').textContent = `Live. Updated ${new Date(board.updated_at).toLocaleTimeString()}. Orange dot = on a running timer.`;
+  }
+
+  // ---- Stats & charts ----
+  function hbar(rows, opts) {
+    // rows: [{label, values:[{v, cls, text}]}]; one shared scale, labelled values, legend above.
+    const max = Math.max(1, ...rows.flatMap(r => r.values.map(v => v.v || 0)));
+    return `${opts.legend ? `<div class="legend">${opts.legend.map(l => `<span><i class="${l.cls}"></i>${esc(l.label)}</span>`).join('')}</div>` : ''}
+      <div class="hchart">${rows.map(r => `<div class="hrow"><div class="hlabel" title="${esc(r.label)}">${esc(r.label)}</div><div class="hbars">
+        ${r.values.map(v => `<div class="hbar-line" title="${esc(`${r.label}: ${v.text}`)}"><span class="hbar ${v.cls}" style="width:${Math.max(v.v > 0 ? 1.5 : 0, (v.v / max) * 100)}%"></span><span class="hval">${esc(v.text)}</span></div>`).join('')}
+      </div></div>`).join('') || '<p class="empty small">No data yet.</p>'}</div>`;
+  }
+  function renderBoardStats() {
+    const s = board.stats;
+    const tiles = [
+      [s.open_jobs, 'Open jobs'], [s.running_jobs, 'Timers running'],
+      [`${s.people_on_timer}/${s.people_in_crews + s.people_in_pool}`, 'People on a timer'], [s.people_in_pool, 'In worker pool'],
+      [`${s.progress}%`, 'Overall progress'], [`${s.done_qty}/${s.total_qty}`, 'Items done (open jobs)'],
+      [fmtMin(s.planned_minutes), 'Planned'], [fmtMin(s.logged_minutes), 'Logged'], [fmtMin(s.remaining_minutes), 'Remaining'],
+      [fmtMin(s.minutes_today), 'Timer time today'], [s.items_today, 'Items made today'], [s.jobs_done_today, 'Jobs finished today'],
+      [s.jobs_over_plan, 'Jobs over plan'], [s.unassigned_jobs, 'Unassigned jobs'],
+    ];
+    $('#b-kpis').innerHTML = tiles.map(([b, l]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(l)}</span></div>`).join('');
+    $('#b-chart-crew').innerHTML = hbar(board.crews.map(c => ({ label: c.name, values: [
+      { v: c.planned_minutes, cls: 'planned', text: `planned ${fmtMin(c.planned_minutes)}` },
+      { v: c.logged_minutes, cls: 'logged', text: `logged ${fmtMin(c.logged_minutes)}` }] })),
+    { legend: [{ cls: 'planned', label: 'Planned time' }, { cls: 'logged', label: 'Logged time' }] });
+    $('#b-chart-load').innerHTML = hbar(board.crews.map(c => ({ label: `${c.name} (${c.members.length} people)`, values: [
+      { v: c.load_per_person || 0, cls: 'planned', text: c.load_per_person != null ? `${fmtMin(c.load_per_person)} per person` : 'no people' }] })), {});
+    const jobs = [...board.timelines].sort((a, b) => a.progress - b.progress);
+    $('#b-chart-progress').innerHTML = hbar(jobs.map(j => ({ label: `${j.so_number ? `SO# ${j.so_number} · ` : ''}${j.name}`, values: [
+      { v: j.progress, cls: 'logged', text: `${j.progress}% (${j.done_qty}/${j.total_qty} items)` }] })), {});
+  }
+
+  // ---- Job timelines (each job folds on its own) ----
+  function renderTimelines(hit) {
+    const list = [...board.timelines].sort((a, b) => (b.running - a.running) || (a.created_at - b.created_at));
+    const max = Math.max(1, ...list.map(j => Math.max(j.planned_minutes || 0, j.logged_minutes)));
+    const track = (planned, logged, scale) => {
+      const over = planned != null && logged > planned;
+      return `<div class="tl-track" title="Planned ${fmtMin(planned)} · logged ${fmtMin(logged)}">
+        <div class="tl-plan" style="width:${((planned || 0) / scale) * 100}%"></div>
+        <div class="tl-done ${over ? 'over' : ''}" style="width:${Math.min(100, (logged / scale) * 100)}%"></div></div>`;
+    };
+    $('#b-timelines').innerHTML = list.length ? `<div class="legend"><span><i class="planned"></i>Planned time</span><span><i class="logged"></i>Logged time</span><span><i class="over"></i>Over plan</span></div>` + list.map(j => `
+      <div class="tl-card ${j.running ? 'is-running' : ''} ${hit(`${j.so_number} ${j.name} ${j.crew_name} ${j.worker_name}`) ? 'hit' : ''}">
+        <div class="tl-head" data-fold="tl-${j.id}" data-default="folded">${App.CHEV}
+          <div class="tl-id">
+            <div class="tl-so">${j.so_number ? `SO# ${esc(j.so_number)}` : '<span class="muted">No SO#</span>'}</div>
+            <div class="tl-name">${esc(j.name)}</div>
+            <div class="tl-crew">${j.crew_name ? `Crew: ${esc(j.crew_name)}` : ''}${j.crew_name && j.worker_name ? ' · ' : ''}${j.worker_name ? `Worker: ${esc(j.worker_name)}` : ''}${!j.crew_name && !j.worker_name ? 'Unassigned' : ''}</div>
+          </div>
+          <div class="tl-main">${track(j.planned_minutes, j.logged_minutes, max)}
+            <div class="tl-nums"><span>${fmtMin(j.logged_minutes)} / ${fmtMin(j.planned_minutes)}</span>
+            <b class="${j.remaining_minutes != null && j.remaining_minutes < 0 ? 'neg' : ''}">${j.remaining_minutes == null ? 'no plan' : j.remaining_minutes >= 0 ? `${fmtMin(j.remaining_minutes)} left` : `${fmtMin(-j.remaining_minutes)} over`}</b>
+            <span>${j.progress}% · ${j.done_qty}/${j.total_qty} items</span>${j.running ? '<span class="live-tag">● LIVE</span>' : ''}</div>
+          </div>
+        </div>
+        <div class="sub-body tl-body">
+          <div class="tl-meta small muted">Created ${fmtDate(j.created_at)} · first timer ${fmtDate(j.first_start)} · last activity ${fmtDate(j.last_activity)} · ${j.runs} timer run${j.runs === 1 ? '' : 's'} · <span class="badge ${j.status}">${statusLabel(j.status)}</span></div>
+          ${j.items.map(i => {
+            const scale = Math.max(1, i.planned_minutes || 0, i.logged_minutes);
+            return `<div class="tl-item"><div class="tl-item-name">${esc(i.label)}${i.type ? ` <span class="small muted">${i.type}</span>` : ''}${i.running ? ' <span class="live-tag">● running</span>' : ''}${i.done ? ' <span class="badge done">Done</span>' : ''}</div>
+              ${track(i.planned_minutes, i.logged_minutes, scale)}
+              <div class="tl-nums small"><span>${i.qty_done}/${i.qty} made</span><span>${fmtMin(i.logged_minutes)} / ${fmtMin(i.planned_minutes)}</span><span>${i.minutes_per_item != null ? `${i.minutes_per_item} min/item` : ''}</span></div></div>`;
+          }).join('')}
+        </div>
+      </div>`).join('') : '<p class="empty">No open jobs.</p>';
   }
 
   // =================== TIMERS ===================
