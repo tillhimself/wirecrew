@@ -1,0 +1,10 @@
+{
+  "name": "WIRECREW by Picasso Lighting",
+  "short_name": "WIRECREW",
+  "description": "Assemble the Crew. Power the Wire.",
+  "start_url": "/tablet",
+  "display": "standalone",
+  "background_color": "#06302f",
+  "theme_color": "#0a4645",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,147 @@
+TEAM TIMER - SPECIFICATION
+==========================
+
+1. CORE CONCEPT
+---------------
+A web-based team management platform with a companion lightweight tablet app
+used only by team leaders (see section 3). Team leaders track the time their
+team spends building items; workers do not use the app. The system computes the
+time per item: total session minutes divided by the number of items completed.
+
+2. WEB ADMIN DASHBOARD
+----------------------
+- Create and manage workers (team members).
+- Define jobs or item types.
+- View running timers and completed timers across all workers.
+- Show per-item time averages (minutes per item).
+- Show daily and weekly rollups per person.
+- Export data to CSV.
+
+3. LEADER TABLET APP (formerly "Phone app")
+-------------------------------------------
+- Only one or two team leaders per team have the app, on tablets (or similar
+  devices). Workers do not interact with the app; they just work.
+- Team leaders are solely responsible for starting and stopping timers and
+  marking items / projects as done.
+- Simple login (team leaders only).
+- Dropdown to select the team's assigned jobs / item types.
+- Big START button that begins the timer.
+- STOP button that ends the timer. On stop, the leader enters the quantity
+  of items completed.
+- Mark item / project as done.
+- Optional notes field per run.
+- Photo proof on stop (nice-to-have).
+- Offline mode that syncs later (nice-to-have).
+
+4. MATH LAYER
+-------------
+- Minutes per item = total session minutes / quantity of items completed.
+- Aggregations:
+  - per worker
+  - per job type
+  - daily
+  - weekly
+
+5. NICE-TO-HAVES
+----------------
+- Notes per run
+- Photo on stop
+- Offline sync
+- CSV export
+
+6. SUGGESTED TECH STACK
+-----------------------
+- Web dashboard: any standard web stack (for example a common web framework
+  with a SQL database).
+- Leader tablet app: a simple responsive web app, or the same web app
+  inside a native wrapper.
+
+7. ROUGH BUILD ORDER
+--------------------
+Phase 1 - Core timer loop: leader-tablet controls (leader login, job
+          selection, start/stop timer, mark done), quantity entry, saving sessions, minutes-per-item calculation.
+Phase 2 - Dashboard and rollups: worker and job management, running and
+          completed timers view, per-item averages, daily and weekly
+          rollups per person.
+Phase 3 - Nice-to-haves: notes per run, photo on stop, offline sync,
+          CSV export.
+
+8. ADDITIONS: WORKER POOL, TEAMS, PROJECTS, TV DASHBOARD
+--------------------------------------------------------
+(Added later. Sections 1-7 above are unchanged. See 8.6 for where these
+additions fit into the build order in section 7.)
+
+8.1 Worker pool
+- The worker pool is the full set of individual workers the admin manages.
+- It extends "Create and manage workers" in section 2.
+
+8.2 Teams
+- A team is a custom group of workers picked from the pool for a given
+  project.
+- A worker can be in different teams for different projects.
+
+8.3 Projects
+- A project contains multiple items, for example three different products.
+- Each item in a project has a planned time.
+- Items use the job / item types defined in section 2.
+
+8.4 Team assignment
+- Work is assigned to a team, not to a single worker.
+- On the leader tablet app (section 3), the team leader sees the jobs
+  assigned to their team and runs the timers for it. Each run counts for
+  every worker on the team at that time, so the per-worker math in
+  section 4 keeps working.
+
+8.5 TV dashboard
+- A large-screen view meant to be readable from across a workshop.
+- Gantt-style / timeline view of allocated (planned) time vs. completed time,
+  per project and per team.
+- A scrolling line along the screen showing remaining time and what's done.
+- Math (extends section 4):
+  - Completed time = sum of logged session minutes for the project's items.
+  - Remaining time = planned time - completed time.
+  - Shown per item, per project, and per team.
+
+8.6 Where these fit in the build order (section 7)
+- Phase 1 (core timer loop): add the worker pool, teams, projects with items
+  and planned time, and team assignment, since the timer needs these to know
+  what a worker is working on.
+- Phase 2 (dashboard and rollups): add the TV dashboard with the timeline
+  view and the scrolling remaining/done line.
+- Phase 3 (nice-to-haves): no change.
+- Planned-vs-completed math: built alongside the TV dashboard in phase 2,
+  using the minutes math from section 4.
+
+9. LIVE TEAM REBALANCING
+------------------------
+(Added later. Builds on section 8: worker pool 8.1, teams 8.2, projects 8.3,
+team assignment 8.4.)
+
+9.1 What it does
+- While work is underway, the admin can rebalance teams on the fly: add
+  workers to a team or remove them, depending on load.
+
+9.2 Dashboard control
+- A rebalancing block on the web dashboard (section 2) shows each active
+  project / team with its workers' names.
+- The admin drags a worker's name from one project/team and drops it on
+  another. Workers can also be dragged in from the worker pool (8.1) or
+  back out to it.
+
+9.3 Effect on timers and math
+- From the moment of the move, the worker's new time counts toward the new
+  team/project. Time already logged stays with the team/project it was
+  logged under.
+- The timer math (section 4) and the planned-vs-completed figures (8.5)
+  update in real time, and so does the TV dashboard (8.5).
+- On the leader tablet app (section 3), the moved worker is counted on
+  their new team's running timers from the moment of the move.
+
+9.4 Build phase
+- Phase 1 (section 7 / 8.6), since it changes live assignments.
+
+10. CHANGE NOTE: LEADER TABLETS INSTEAD OF WORKER PHONES
+--------------------------------------------------------
+- The start/stop and completion controls moved from every worker's phone to
+  one or two team leaders' tablets. Updated: sections 1, 3, 6, 7 (phase 1),
+  8.4 and 9.3.

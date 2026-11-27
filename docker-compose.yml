@@ -1,0 +1,15 @@
+services:
+  wirecrew:
+    build: .
+    image: wirecrew:2.0.0
+    container_name: wirecrew
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    volumes:
+      - wirecrew-data:/data   # the database and photos live here; keep this volume
+
+volumes:
+  wirecrew-data:

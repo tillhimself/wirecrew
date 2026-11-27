@@ -1,0 +1,673 @@
+'use strict';
+/* WIRECREW admin dashboard */
+(function () {
+  const { esc, $, $$, api, toast, fail, fmtMin, fmtDate, fixLabel, roleLabel, statusLabel } = App;
+  const D = App.data = { workers: [], crews: [], fixtures: [], jobs: [], assignable: [] };
+  let editingWorker = null;   // id of worker row in inline edit
+  let editingCrew = null;
+  let editingFixture = null;
+  let editingJob = null;
+  let jobLines = [];          // [{fixture_id, qty, planned_minutes, id?}]
+
+  function moduleBox(id, title, body, opts = {}) {
+    return `<section class="module" id="mod-${id}">
+      <div class="mod-head" data-fold="mod-${id}" ${opts.onopen ? `data-onopen="${opts.onopen}"` : ''}>
+        ${App.CHEV}<h2>${title}</h2><span class="count" id="count-${id}">0</span><span class="spacer"></span>
+        <button type="button" class="btn clear" data-clear="${id}" title="Clear this module's form and filters">CLEAR</button>
+      </div>
+      <div class="mod-body">${body}</div>
+    </section>`;
+  }
+  function subBox(id, title, body, dflt) {
+    return `<div class="sub" id="sub-${id}"><div class="sub-head" data-fold="sub-${id}" ${dflt ? `data-default="${dflt}"` : ''}>${App.CHEV}<span id="subtitle-${id}">${title}</span><span class="spacer"></span></div>
+      <div class="sub-body">${body}</div></div>`;
+  }
+  const csvTools = (type, extra = '') => `<div class="toolbar">
+      <button type="button" class="btn ghost sm" data-export="${type}">⬇ EXPORT .csv</button>
+      <button type="button" class="btn ghost sm" data-import="${type}">⬆ IMPORT .csv</button>
+      <span class="grow"></span>${extra}</div>`;
+
+  App.routes['/admin'] = function () {
+    const v = App.shell('/admin');
+    v.innerHTML = `
+      <div class="kpis" id="kpis"></div>
+      ${moduleBox('workers', 'MASTER WORKER POOL', `
+        <form id="w-form" class="grid" autocomplete="off">
+          <label class="field">Name<input type="text" name="name" maxlength="100" required placeholder="Full name"></label>
+          <label class="field">Role<select name="role"><option value="worker">Worker</option><option value="leader">Leader</option></select></label>
+          <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit">+ Add worker</button>
+          <span class="muted small">A random username and password are created and tied to the person. They can change them later under My Account.</span></div>
+        </form>
+        <div id="w-cred"></div>
+        ${csvTools('workers', `<label class="checks small"><label><input type="checkbox" id="w-show-off"> Show deactivated</label></label><input type="search" class="search" id="w-search" placeholder="Search workers">`)}
+        ${subBox('workers-list', 'Saved workers', '<div id="w-list"></div>')}
+      `)}
+      ${moduleBox('crews', 'CREATE NEW CREW', `
+        <form id="c-form" class="grid" autocomplete="off">
+          <label class="field">Crew name<input type="text" name="name" maxlength="100" required placeholder="e.g. Crew A"></label>
+          <label class="field">Crew leader<select name="leader_id" id="c-leader"></select></label>
+          <div class="field wide"><b style="font-size:13px;color:var(--teal-800)">Crew members</b>
+            <span class="hint muted small">Each person belongs to one crew at a time. Picking someone from another crew moves them here.</span>
+            <div id="c-members" class="chips" style="margin-top:6px"></div></div>
+          <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="c-submit">+ Save crew</button>
+          <button class="btn ghost" type="button" id="c-cancel" hidden>Cancel edit</button></div>
+        </form>
+        ${csvTools('crews', `<input type="search" class="search" id="c-search" placeholder="Search crews">`)}
+        <div id="c-list"></div>
+        ${subBox('crews-archived', 'Archived crews', '<div id="c-archived"></div>', 'folded')}
+      `)}
+      ${moduleBox('fixtures', 'FIXTURE LIBRARY', `
+        <form id="f-form" class="grid" autocomplete="off">
+          <label class="field">Fixture name<input type="text" name="name" maxlength="120" required></label>
+          <label class="field">Length / Diameter / Size<input type="text" name="size" maxlength="60" placeholder="e.g. 4ft, 24in Ø"></label>
+          <div class="field">Type<div class="checks"><label><input type="checkbox" name="ind"> IND</label><label><input type="checkbox" name="run"> RUN</label></div></div>
+          <label class="field">Mounting type<select name="mounting_type"><option value="">Select…</option>${App.MOUNTING.map(m => `<option>${m}</option>`).join('')}</select></label>
+          <label class="field">Time per item <span class="hint">Optional, minutes</span><input type="number" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
+          <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="f-submit">+ Save fixture</button>
+          <button class="btn ghost" type="button" id="f-cancel" hidden>Cancel edit</button></div>
+        </form>
+        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures">`)}
+        ${subBox('fixtures-list', 'Saved fixtures', '<div id="f-list"></div>')}
+      `)}
+      ${moduleBox('jobs', 'CREATE NEW JOB', `
+        <form id="j-form" class="grid" autocomplete="off">
+          <label class="field">Name of the job<input type="text" name="name" maxlength="150" required></label>
+          <label class="field">SO# <span class="hint">Sales Order number</span><input type="text" name="so_number" maxlength="60"></label>
+          <label class="field wide">Description<textarea name="description" maxlength="4000"></textarea></label>
+          <div class="field wide"><span>Pick fixtures <span class="hint">Pick one or more from the Fixture Library</span></span>
+            <div class="multi" id="j-multi"><button type="button" class="multi-btn" id="j-multi-btn"><span id="j-multi-label">Select fixtures…</span><span>▾</span></button>
+              <div class="multi-panel" id="j-multi-panel" hidden><input type="search" id="j-fix-search" placeholder="Search fixtures" style="margin-bottom:6px"><div id="j-fix-options"></div></div></div>
+            <div class="line-items" id="j-lines"></div></div>
+          <label class="field">Pick a worker <span class="hint">People who are not in a crew right now</span><select name="worker_id" id="j-worker"></select></label>
+          <label class="field">Pick a crew<select name="crew_id" id="j-crew"></select></label>
+          <label class="field">Time planned for the job <span class="hint" id="j-plan-hint">Optional, minutes</span><input type="number" name="planned_minutes" min="0" step="1" inputmode="numeric"></label>
+          <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="j-submit">+ Save job</button>
+          <button class="btn ghost" type="button" id="j-cancel" hidden>Cancel edit</button></div>
+        </form>
+        ${csvTools('jobs', `<select id="j-filter" style="width:auto"><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="done">Done</option></select><input type="search" class="search" id="j-search" placeholder="Search jobs, SO#">`)}
+        ${subBox('jobs-list', 'Job history', '<div id="j-list"></div>')}
+      `)}
+      ${moduleBox('board', 'LIVE TEAM REBALANCING BOARD', `
+        <div class="toolbar"><span class="muted small">Drag a name onto another crew or back to the Worker Pool. On a tablet, use the small menu on each name. Time already logged stays with the old crew; new time counts for the new crew from the moment of the move.</span><span class="grow"></span>
+          <input type="search" class="search" id="b-search" placeholder="Highlight a person"></div>
+        <div id="board" class="board"></div>
+        <p class="muted small" id="b-updated"></p>
+      `, { onopen: 'board-open' })}
+      ${moduleBox('timers', 'RUNNING &amp; COMPLETED TIMERS', `
+        <div class="toolbar"><button type="button" class="btn ghost sm" data-export="timers">⬇ EXPORT .csv</button><span class="grow"></span>
+          <select id="t-filter" style="width:auto"><option value="all">All timers</option><option value="running">Running</option><option value="completed">Completed</option></select>
+          <input type="search" class="search" id="t-search" placeholder="Search job, crew, person"></div>
+        <div id="t-list"></div>`, { onopen: 'timers-open' })}
+      ${moduleBox('reports', 'TIME PER ITEM &amp; ROLLUPS', `
+        <div class="toolbar"><button type="button" class="btn ghost sm" data-export="rollups">⬇ EXPORT .csv</button><span class="grow"></span>
+          <label class="small">Period <select id="r-days" style="width:auto"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="28">Last 4 weeks</option><option value="56">Last 8 weeks</option></select></label></div>
+        <div id="r-body"></div>`, { onopen: 'reports-open' })}
+    `;
+    App.bindFolds(v);
+    bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports();
+    v.addEventListener('click', (e) => {
+      const ex = e.target.closest('[data-export]');
+      if (ex) return App.downloadCSV(ex.dataset.export);
+      const im = e.target.closest('[data-import]');
+      if (im) return App.pickCSV(im.dataset.import, () => loadAll());
+      const cl = e.target.closest('[data-clear]');
+      if (cl) { clearModule(cl.dataset.clear); }
+    });
+    loadAll();
+    App.every(15000, () => { if (!document.hidden && !anyEditing()) loadAll(true); });
+  };
+
+  const anyEditing = () => editingWorker || editingCrew || editingFixture || editingJob || document.activeElement?.closest?.('form');
+
+  function clearModule(id) {
+    if (id === 'workers') { $('#w-form').reset(); $('#w-cred').innerHTML = ''; $('#w-search').value = ''; $('#w-show-off').checked = false; editingWorker = null; renderWorkers(); }
+    if (id === 'crews') { resetCrewForm(); $('#c-search').value = ''; renderCrews(); }
+    if (id === 'fixtures') { resetFixtureForm(); $('#f-search').value = ''; renderFixtures(); }
+    if (id === 'jobs') { resetJobForm(); $('#j-search').value = ''; $('#j-filter').value = ''; renderJobs(); }
+    if (id === 'board') { $('#b-search').value = ''; renderBoard(); }
+    if (id === 'timers') { $('#t-filter').value = 'all'; $('#t-search').value = ''; loadTimers(); }
+    if (id === 'reports') { $('#r-days').value = '14'; loadReports(); }
+    toast('Cleared');
+  }
+
+  async function loadAll(quiet) {
+    try {
+      const [workers, crews, fixtures, jobs, assignable] = await Promise.all([
+        api('GET', '/api/workers'), api('GET', '/api/crews'), api('GET', '/api/fixtures'), api('GET', '/api/jobs'), api('GET', '/api/jobs/assignable-workers')]);
+      Object.assign(D, { workers, crews, fixtures, jobs, assignable });
+      renderKpis(); renderWorkers(); renderCrews(); renderCrewForm(); renderFixtures(); renderJobForm(); renderJobs();
+      if (!$('#mod-board').classList.contains('folded')) loadBoard();
+      if (!$('#mod-timers').classList.contains('folded')) loadTimers();
+      if (!$('#mod-reports').classList.contains('folded') && !quiet) loadReports();
+    } catch (e) { if (!quiet) fail(e); }
+  }
+  App.reloadAdmin = loadAll;
+
+  function renderKpis() {
+    const open = D.jobs.filter(j => j.status !== 'done');
+    const running = D.jobs.filter(j => j.running).length;
+    const planned = open.reduce((s, j) => s + (j.planned_minutes || 0), 0);
+    const logged = open.reduce((s, j) => s + j.logged_minutes, 0);
+    $('#kpis').innerHTML = [
+      [D.workers.filter(w => w.active).length, 'Active people'],
+      [D.crews.filter(c => !c.archived).length, 'Crews'],
+      [D.fixtures.length, 'Fixtures'],
+      [open.length, 'Open jobs'],
+      [running, 'Timers running'],
+      [fmtMin(planned - logged), 'Remaining planned time'],
+    ].map(([b, s]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')
+      + `<div class="kpi" style="display:flex;align-items:center;justify-content:center"><a class="btn ghost sm" href="/api/admin/backup" download title="Download a full copy of the database">⬇ Database backup</a></div>`;
+  }
+
+  // =================== MASTER WORKER POOL ===================
+  function bindWorkers() {
+    $('#w-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        const r = await api('POST', '/api/workers', { name: f.name.value, role: f.role.value });
+        showCredentials(r.worker.name, r.credentials.username, r.credentials.password);
+        f.reset(); f.name.focus();
+        toast(`${r.worker.name} added`);
+        loadAll(true);
+      } catch (err) { fail(err); }
+    };
+    $('#w-search').oninput = renderWorkers;
+    $('#w-show-off').onchange = renderWorkers;
+    $('#w-list').addEventListener('click', onWorkerClick);
+  }
+  function showCredentials(name, username, password) {
+    $('#w-cred').innerHTML = `<div class="cred-box"><b>Login for ${esc(name)}</b>
+      <table><tr><td>Username</td><td class="mono">${esc(username)}</td></tr>${password ? `<tr><td>Password</td><td class="mono">${esc(password)}</td></tr>` : ''}</table>
+      <div class="small" style="margin-top:6px;color:var(--teal-200)">Hand these to the person. They can change both under My Account.</div></div>`;
+  }
+  function renderWorkers() {
+    const q = $('#w-search').value.trim().toLowerCase();
+    const showOff = $('#w-show-off').checked;
+    const list = D.workers.filter(w => (showOff || w.active) && (!q || `${w.name} ${w.username} ${w.crew_name || ''}`.toLowerCase().includes(q)));
+    $('#count-workers').textContent = D.workers.filter(w => w.active).length;
+    $('#subtitle-workers-list').textContent = `Saved workers (${list.length})`;
+    if (!list.length) { $('#w-list').innerHTML = `<p class="empty">${D.workers.length ? 'No one matches.' : 'No workers yet. Add the first one above.'}</p>`; return; }
+    $('#w-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Name</th><th>Role</th><th>Crew</th><th>Username</th><th>Password</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.map(w => editingWorker === w.id ? `
+        <tr class="editing" data-id="${w.id}">
+          <td><input type="text" data-f="name" value="${esc(w.name)}" maxlength="100"></td>
+          <td><select data-f="role"><option value="worker" ${w.role === 'worker' ? 'selected' : ''}>Worker</option><option value="leader" ${w.role === 'leader' ? 'selected' : ''}>Leader</option></select></td>
+          <td>${esc(w.crew_name || '-')}</td><td class="mono">${esc(w.username)}</td><td></td>
+          <td><label class="small"><input type="checkbox" data-f="active" ${w.active ? 'checked' : ''}> Active</label></td>
+          <td style="white-space:nowrap"><button class="btn sm primary" data-act="save">Save</button> <button class="btn sm ghost" data-act="cancel">Cancel</button></td>
+        </tr>` : `
+        <tr class="${w.active ? '' : 'inactive'}" data-id="${w.id}">
+          <td><b>${esc(w.name)}</b></td>
+          <td><span class="badge ${w.role}">${roleLabel(w.role)}</span>${w.is_crew_leader ? ' <span class="small muted">crew lead</span>' : ''}</td>
+          <td>${esc(w.crew_name || '-')}</td>
+          <td class="mono">${esc(w.username)}</td>
+          <td>${w.temp_password ? `<span class="mono">${esc(w.temp_password)}</span>` : '<span class="muted small">set by person</span>'}</td>
+          <td>${w.active ? '<span class="badge">Active</span>' : '<span class="badge off">Deactivated</span>'}</td>
+          <td style="white-space:nowrap"><button class="btn sm ghost" data-act="edit">Edit</button> <button class="btn sm ghost" data-act="login">Login…</button></td>
+        </tr>`).join('')}</tbody></table></div>`;
+  }
+  async function onWorkerClick(e) {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const tr = b.closest('tr');
+    const id = Number(tr.dataset.id);
+    const w = D.workers.find(x => x.id === id);
+    if (b.dataset.act === 'edit') { editingWorker = id; renderWorkers(); $('input[data-f=name]', tr.parentElement)?.focus(); }
+    if (b.dataset.act === 'cancel') { editingWorker = null; renderWorkers(); }
+    if (b.dataset.act === 'save') {
+      const body = { name: $('[data-f=name]', tr).value, role: $('[data-f=role]', tr).value, active: $('[data-f=active]', tr).checked };
+      if (!body.active && w.active && !(await App.confirm(`Deactivate ${w.name}? They will be signed out and removed from their crew. Their record and history stay in the database.`, 'Deactivate'))) return;
+      try { await api('PUT', `/api/workers/${id}`, body); editingWorker = null; toast('Saved'); loadAll(true); }
+      catch (err) { fail(err); }
+    }
+    if (b.dataset.act === 'login') credentialsModal(w);
+  }
+  function credentialsModal(w) {
+    App.modal(`<h3>Login details: ${esc(w.name)}</h3>
+      <form id="cred-form" class="grid" style="grid-template-columns:1fr">
+        <label class="field">Username<input type="text" name="username" value="${esc(w.username)}" autocapitalize="none"></label>
+        <label class="field">New password <span class="hint">Leave empty to keep the current one, or generate a random one</span><input type="text" name="password" autocomplete="off"></label>
+        <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-gen>Generate random password</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
+      </form>`, (m, close) => {
+      const f = $('#cred-form', m);
+      const send = async (body) => {
+        try {
+          const r = await api('POST', `/api/workers/${w.id}/credentials`, body);
+          close();
+          showCredentials(w.name, r.username, r.password);
+          $('#mod-workers').classList.remove('folded');
+          toast('Login details updated');
+          loadAll(true);
+        } catch (err) { fail(err); }
+      };
+      f.onsubmit = (e) => { e.preventDefault(); send({ username: f.username.value, password: f.password.value }); };
+      $('[data-gen]', m).onclick = () => send({ username: f.username.value, generate_password: true });
+    });
+  }
+
+  // =================== CREWS ===================
+  function bindCrews() {
+    $('#c-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const member_ids = $$('#c-members input:checked').map(i => Number(i.value));
+      const body = { name: f.name.value, leader_id: f.leader_id.value || null, member_ids };
+      try {
+        if (editingCrew) await api('PUT', `/api/crews/${editingCrew}`, body);
+        else await api('POST', '/api/crews', body);
+        toast(editingCrew ? 'Crew updated' : 'Crew created');
+        resetCrewForm();
+        loadAll(true);
+      } catch (err) { fail(err); }
+    };
+    $('#c-cancel').onclick = resetCrewForm;
+    $('#c-search').oninput = renderCrews;
+    $('#c-leader').onchange = () => {
+      const id = $('#c-leader').value;
+      if (id) { const cb = $(`#c-members input[value="${id}"]`); if (cb) cb.checked = true; }
+    };
+    const onCrew = async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const id = Number(b.closest('[data-crew]').dataset.crew);
+      const c = D.crews.find(x => x.id === id);
+      if (b.dataset.act === 'edit') {
+        editingCrew = id;
+        renderCrewForm();
+        const f = $('#c-form');
+        f.name.value = c.name;
+        f.leader_id.value = c.leader_id || '';
+        $$('#c-members input').forEach(i => { i.checked = c.members.some(m => m.id === Number(i.value)); });
+        $('#c-submit').textContent = 'Save changes';
+        $('#c-cancel').hidden = false;
+        f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        f.name.focus();
+      }
+      if (b.dataset.act === 'archive') {
+        if (!(await App.confirm(`Archive crew "${c.name}"? Its members go back to the Worker Pool. The crew and its job history stay in the database and can be restored.`, 'Archive'))) return;
+        try { await api('PUT', `/api/crews/${id}`, { name: c.name, archived: true }); toast('Crew archived'); loadAll(true); } catch (err) { fail(err); }
+      }
+      if (b.dataset.act === 'restore') {
+        try { await api('PUT', `/api/crews/${id}`, { name: c.name, archived: false, leader_id: null }); toast('Crew restored'); loadAll(true); } catch (err) { fail(err); }
+      }
+    };
+    $('#c-list').addEventListener('click', onCrew);
+    $('#c-archived').addEventListener('click', onCrew);
+  }
+  function resetCrewForm() {
+    editingCrew = null;
+    $('#c-form').reset();
+    $('#c-submit').textContent = '+ Save crew';
+    $('#c-cancel').hidden = true;
+    renderCrewForm();
+  }
+  function renderCrewForm() {
+    const f = $('#c-form');
+    const keepLeader = f.leader_id.value;
+    const checked = new Set($$('#c-members input:checked').map(i => i.value));
+    const leaders = D.workers.filter(w => w.active && w.role === 'leader' && (!w.is_crew_leader || w.crew_id === editingCrew));
+    $('#c-leader').innerHTML = `<option value="">No leader yet</option>` + leaders.map(l => `<option value="${l.id}">${esc(l.name)}${l.crew_name && l.crew_id !== editingCrew ? ` (now in ${esc(l.crew_name)})` : ''}</option>`).join('');
+    if ([...$('#c-leader').options].some(o => o.value === keepLeader)) $('#c-leader').value = keepLeader;
+    const people = D.workers.filter(w => w.active);
+    $('#c-members').innerHTML = people.length ? people.map(p => `<label class="chip" style="cursor:pointer;display:flex;gap:6px;align-items:center">
+      <input type="checkbox" value="${p.id}" ${checked.has(String(p.id)) ? 'checked' : ''} style="accent-color:var(--orange)"> ${esc(p.name)}
+      <span class="small muted">${roleLabel(p.role)}${p.crew_name && p.crew_id !== editingCrew ? ` · ${esc(p.crew_name)}` : ''}</span></label>`).join('')
+      : '<span class="empty">Add people in the Master Worker Pool first.</span>';
+  }
+  function crewCard(c) {
+    return `<div class="crew-card ${c.archived ? 'archived' : ''}" data-crew="${c.id}">
+      <div class="sub-head" data-fold="crew-${c.id}" data-default="folded">${App.CHEV}
+        <span>${esc(c.name)}</span>
+        <span class="small muted" style="font-weight:400">${c.leader_name ? `Leader: ${esc(c.leader_name)}` : 'No leader'} · ${c.members.length} people · ${c.open_jobs} open jobs</span>
+        <span class="spacer"></span>
+        ${c.archived ? `<button class="btn sm ghost" data-act="restore">Restore</button>` : `<button class="btn sm ghost" data-act="edit">Edit</button><button class="btn sm danger" data-act="archive">Archive</button>`}
+      </div>
+      <div class="sub-body">
+        ${c.members.length ? `<div class="chips">${c.members.map(m => `<span class="chip">${esc(m.name)}${m.id === c.leader_id ? ' ★' : ''} <span class="small muted">${roleLabel(m.role)}</span></span>`).join('')}</div>` : '<p class="empty">No members.</p>'}
+        <p class="small muted">Created ${fmtDate(c.created_at)} · ${c.total_jobs} jobs in history</p>
+      </div></div>`;
+  }
+  function renderCrews() {
+    const q = $('#c-search').value.trim().toLowerCase();
+    const match = (c) => !q || `${c.name} ${c.leader_name || ''} ${c.members.map(m => m.name).join(' ')}`.toLowerCase().includes(q);
+    const active = D.crews.filter(c => !c.archived && match(c));
+    const archived = D.crews.filter(c => c.archived && match(c));
+    $('#count-crews').textContent = D.crews.filter(c => !c.archived).length;
+    $('#c-list').innerHTML = active.length ? active.map(crewCard).join('') : `<p class="empty">${D.crews.length ? 'No crews match.' : 'No crews yet.'}</p>`;
+    $('#subtitle-crews-archived').textContent = `Archived crews (${archived.length})`;
+    $('#c-archived').innerHTML = archived.length ? archived.map(crewCard).join('') : '<p class="empty">None.</p>';
+    App.bindFolds($('#mod-crews'));
+  }
+
+  // =================== FIXTURES ===================
+  function bindFixtures() {
+    const f = $('#f-form');
+    f.ind.onchange = () => { if (f.ind.checked) f.run.checked = false; };
+    f.run.onchange = () => { if (f.run.checked) f.ind.checked = false; };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { name: f.name.value, size: f.size.value, ind: f.ind.checked, run: f.run.checked, mounting_type: f.mounting_type.value, time_per_item: f.time_per_item.value };
+      try {
+        if (editingFixture) await api('PUT', `/api/fixtures/${editingFixture}`, body);
+        else await api('POST', '/api/fixtures', body);
+        toast(editingFixture ? 'Fixture updated' : 'Fixture saved');
+        resetFixtureForm();
+        loadAll(true);
+      } catch (err) { fail(err); }
+    };
+    $('#f-cancel').onclick = resetFixtureForm;
+    $('#f-search').oninput = renderFixtures;
+    $('#f-list').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act=edit]');
+      if (!b) return;
+      const fx = D.fixtures.find(x => x.id === Number(b.dataset.id));
+      editingFixture = fx.id;
+      f.name.value = fx.name; f.size.value = fx.size; f.ind.checked = fx.ind; f.run.checked = fx.run;
+      f.mounting_type.value = fx.mounting_type; f.time_per_item.value = fx.time_per_item ?? '';
+      $('#f-submit').textContent = 'Save changes';
+      $('#f-cancel').hidden = false;
+      f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      f.name.focus();
+    });
+  }
+  function resetFixtureForm() {
+    editingFixture = null;
+    $('#f-form').reset();
+    $('#f-submit').textContent = '+ Save fixture';
+    $('#f-cancel').hidden = true;
+  }
+  function renderFixtures() {
+    const q = $('#f-search').value.trim().toLowerCase();
+    const list = D.fixtures.filter(f => !q || `${f.name} ${f.size} ${f.mounting_type}`.toLowerCase().includes(q));
+    $('#count-fixtures').textContent = D.fixtures.length;
+    $('#subtitle-fixtures-list').textContent = `Saved fixtures (${list.length})`;
+    if (!list.length) { $('#f-list').innerHTML = `<p class="empty">${D.fixtures.length ? 'No fixtures match.' : 'No fixtures yet.'}</p>`; return; }
+    $('#f-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Length / Size</th><th>Type</th><th>Mounting</th><th>Planned min/item</th><th>Current min/item (history)</th><th></th></tr></thead><tbody>
+      ${list.map(f => `<tr><td><b>${esc(f.name)}</b></td><td>${esc(f.size || '-')}</td><td>${f.ind ? '<span class="badge">IND</span>' : f.run ? '<span class="badge">RUN</span>' : '-'}</td>
+        <td>${esc(f.mounting_type || '-')}</td><td>${f.time_per_item != null ? esc(f.time_per_item) : '<span class="muted">-</span>'}</td>
+        <td>${f.history ? `<b style="color:var(--orange-dark)">${esc(f.history.avg_minutes)}</b> <span class="small muted">from ${f.history.total_qty} made in ${f.history.runs} runs</span>` : '<span class="muted small">No history yet</span>'}</td>
+        <td><button class="btn sm ghost" data-act="edit" data-id="${f.id}">Edit</button></td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  // =================== JOBS ===================
+  function bindJobs() {
+    const f = $('#j-form');
+    $('#j-multi-btn').onclick = () => { $('#j-multi-panel').hidden = !$('#j-multi-panel').hidden; if (!$('#j-multi-panel').hidden) $('#j-fix-search').focus(); };
+    document.addEventListener('click', (e) => { if (!e.target.closest('#j-multi') && $('#j-multi-panel')) $('#j-multi-panel').hidden = true; });
+    $('#j-fix-search').oninput = renderFixtureOptions;
+    $('#j-fix-options').addEventListener('change', (e) => {
+      const id = Number(e.target.value);
+      if (e.target.checked) { if (!jobLines.some(l => l.fixture_id === id)) jobLines.push({ fixture_id: id, qty: 1, planned_minutes: '' }); }
+      else jobLines = jobLines.filter(l => l.fixture_id !== id);
+      renderLines();
+    });
+    $('#j-lines').addEventListener('input', (e) => {
+      const tr = e.target.closest('tr[data-fid]');
+      if (!tr) return;
+      const l = jobLines.find(x => x.fixture_id === Number(tr.dataset.fid));
+      if (e.target.dataset.f === 'qty') l.qty = e.target.value;
+      if (e.target.dataset.f === 'planned') l.planned_minutes = e.target.value;
+      updatePlanHint();
+    });
+    $('#j-lines').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rm]');
+      if (!b) return;
+      jobLines = jobLines.filter(x => x.fixture_id !== Number(b.dataset.rm));
+      renderLines(); renderFixtureOptions();
+    });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!jobLines.length) return toast('Pick at least one fixture', true);
+      const body = {
+        name: f.name.value, so_number: f.so_number.value, description: f.description.value,
+        items: jobLines.map(l => ({ id: l.id, fixture_id: l.fixture_id, qty: Number(l.qty), planned_minutes: l.planned_minutes })),
+        worker_id: f.worker_id.value || null, crew_id: f.crew_id.value || null, planned_minutes: f.planned_minutes.value,
+      };
+      try {
+        if (editingJob) await api('PUT', `/api/jobs/${editingJob}`, body);
+        else await api('POST', '/api/jobs', body);
+        toast(editingJob ? 'Job updated' : 'Job created');
+        resetJobForm();
+        loadAll(true);
+      } catch (err) { fail(err); }
+    };
+    $('#j-cancel').onclick = resetJobForm;
+    $('#j-search').oninput = renderJobs;
+    $('#j-filter').onchange = renderJobs;
+    $('#j-list').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const job = D.jobs.find(j => j.id === Number(b.dataset.id));
+      if (b.dataset.act === 'edit') {
+        editingJob = job.id;
+        f.name.value = job.name; f.so_number.value = job.so_number; f.description.value = job.description;
+        jobLines = job.items.map(i => ({ id: i.id, fixture_id: i.fixture_id, qty: i.qty, planned_minutes: i.planned_is_custom ? i.planned_minutes : '' }));
+        renderJobForm();
+        f.worker_id.value = job.worker_id || ''; f.crew_id.value = job.crew_id || '';
+        f.planned_minutes.value = job.planned_minutes_custom ?? '';
+        renderLines(); renderFixtureOptions();
+        $('#j-submit').textContent = 'Save changes';
+        $('#j-cancel').hidden = false;
+        f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (b.dataset.act === 'done' || b.dataset.act === 'reopen') {
+        try { await api('POST', `/api/jobs/${job.id}/status`, { status: b.dataset.act === 'done' ? 'done' : 'in_progress' }); loadAll(true); } catch (err) { fail(err); }
+      }
+    });
+  }
+  function resetJobForm() {
+    editingJob = null;
+    jobLines = [];
+    $('#j-form').reset();
+    $('#j-submit').textContent = '+ Save job';
+    $('#j-cancel').hidden = true;
+    renderJobForm();
+  }
+  function renderJobForm() {
+    const f = $('#j-form');
+    const keepW = f.worker_id.value, keepC = f.crew_id.value;
+    const workers = [...D.assignable];
+    const editing = editingJob && D.jobs.find(j => j.id === editingJob);
+    if (editing && editing.worker_id && !workers.some(w => w.id === editing.worker_id)) workers.unshift({ id: editing.worker_id, name: editing.worker_name, role: '', current: true });
+    $('#j-worker').innerHTML = `<option value="">No individual worker</option>` + workers.map(w => `<option value="${w.id}">${esc(w.name)}${w.role ? ` (${roleLabel(w.role)})` : ' (current)'}</option>`).join('');
+    const crews = D.crews.filter(c => !c.archived || (editing && editing.crew_id === c.id));
+    $('#j-crew').innerHTML = `<option value="">No crew</option>` + crews.map(c => `<option value="${c.id}">${esc(c.name)}${c.leader_name ? ` (lead: ${esc(c.leader_name)})` : ''}</option>`).join('');
+    if ([...$('#j-worker').options].some(o => o.value === keepW)) $('#j-worker').value = keepW;
+    if ([...$('#j-crew').options].some(o => o.value === keepC)) $('#j-crew').value = keepC;
+    // drop lines whose fixture vanished (should not happen; fixtures are never deleted)
+    jobLines = jobLines.filter(l => D.fixtures.some(fx => fx.id === l.fixture_id));
+    renderFixtureOptions(); renderLines();
+  }
+  function renderFixtureOptions() {
+    const q = $('#j-fix-search').value.trim().toLowerCase();
+    const picked = new Set(jobLines.map(l => l.fixture_id));
+    const list = D.fixtures.filter(f => !q || fixLabel(f).toLowerCase().includes(q));
+    $('#j-fix-options').innerHTML = list.length ? list.map(f => `<label><input type="checkbox" value="${f.id}" ${picked.has(f.id) ? 'checked' : ''}>
+      <span>${esc(fixLabel(f))} <span class="small muted">${[f.ind ? 'IND' : f.run ? 'RUN' : '', f.mounting_type].filter(Boolean).join(' · ')}</span></span></label>`).join('')
+      : `<p class="empty">${D.fixtures.length ? 'No match.' : 'The Fixture Library is empty. Add fixtures first.'}</p>`;
+    $('#j-multi-label').textContent = jobLines.length ? `${jobLines.length} fixture${jobLines.length > 1 ? 's' : ''} picked` : 'Select fixtures…';
+  }
+  function perItemEstimate(fx) { return fx ? (fx.time_per_item ?? (fx.history ? fx.history.avg_minutes : null)) : null; }
+  function renderLines() {
+    if (!jobLines.length) { $('#j-lines').innerHTML = ''; updatePlanHint(); return; }
+    $('#j-lines').innerHTML = `<table class="list"><thead><tr><th>Fixture</th><th style="width:110px">Qty</th><th style="width:150px">Planned min (optional)</th><th>Estimate</th><th></th></tr></thead><tbody>
+      ${jobLines.map(l => {
+        const fx = D.fixtures.find(f => f.id === l.fixture_id);
+        const per = perItemEstimate(fx);
+        return `<tr data-fid="${l.fixture_id}"><td>${esc(fixLabel(fx))}</td>
+          <td><input type="number" min="1" step="1" data-f="qty" value="${esc(l.qty)}" required inputmode="numeric"></td>
+          <td><input type="number" min="0" step="1" data-f="planned" value="${esc(l.planned_minutes ?? '')}" placeholder="${per != null ? 'auto' : ''}"></td>
+          <td class="small muted">${per != null ? `${per} min/item` : 'no time per item yet'}</td>
+          <td><button type="button" class="btn sm danger" data-rm="${l.fixture_id}" title="Remove">✕</button></td></tr>`;
+      }).join('')}</tbody></table>`;
+    updatePlanHint();
+  }
+  function updatePlanHint() {
+    let total = 0, known = true;
+    for (const l of jobLines) {
+      if (l.planned_minutes !== '' && l.planned_minutes != null) { total += Number(l.planned_minutes) || 0; continue; }
+      const per = perItemEstimate(D.fixtures.find(f => f.id === l.fixture_id));
+      if (per == null) { known = false; continue; }
+      total += per * (Number(l.qty) || 0);
+    }
+    $('#j-plan-hint').textContent = jobLines.length && known ? `Optional, minutes. Estimate from fixtures: ${fmtMin(total)}` : 'Optional, minutes';
+  }
+  function renderJobs() {
+    const q = $('#j-search').value.trim().toLowerCase();
+    const st = $('#j-filter').value;
+    const list = D.jobs.filter(j => (!st || j.status === st) && (!q || `${j.name} ${j.so_number} ${j.description} ${j.crew_name || ''} ${j.worker_name || ''}`.toLowerCase().includes(q)));
+    $('#count-jobs').textContent = D.jobs.filter(j => j.status !== 'done').length;
+    $('#subtitle-jobs-list').textContent = `Job history (${list.length} of ${D.jobs.length})`;
+    if (!list.length) { $('#j-list').innerHTML = `<p class="empty">${D.jobs.length ? 'No jobs match.' : 'No jobs yet.'}</p>`; return; }
+    $('#j-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Created</th><th>Job</th><th>SO#</th><th>Fixtures</th><th>Assigned to</th><th>Status</th><th>Progress</th><th>Planned / Logged / Left</th><th></th></tr></thead><tbody>
+      ${list.map(j => `<tr><td class="small">${fmtDate(j.created_at)}</td><td><b>${esc(j.name)}</b>${j.running ? ' <span class="badge in_progress">● timer</span>' : ''}${j.description ? `<div class="small muted">${esc(j.description.slice(0, 90))}</div>` : ''}</td>
+        <td class="mono">${esc(j.so_number || '-')}</td>
+        <td class="small">${j.items.map(i => `${esc(fixLabel(i))} × ${i.qty}`).join('<br>')}</td>
+        <td class="small">${[j.crew_name ? `Crew: ${esc(j.crew_name)}` : '', j.worker_name ? `Worker: ${esc(j.worker_name)}` : ''].filter(Boolean).join('<br>') || '<span class="muted">Unassigned</span>'}</td>
+        <td><span class="badge ${j.status}">${statusLabel(j.status)}</span></td>
+        <td><div class="progress"><span style="width:${j.progress}%"></span></div><span class="small muted">${j.done_qty}/${j.total_qty}</span></td>
+        <td class="small">${fmtMin(j.planned_minutes)} / ${fmtMin(j.logged_minutes)} / <b style="color:${j.remaining_minutes < 0 ? 'var(--red)' : 'inherit'}">${fmtMin(j.remaining_minutes)}</b></td>
+        <td style="white-space:nowrap"><button class="btn sm ghost" data-act="edit" data-id="${j.id}">Edit</button>
+        ${j.status === 'done' ? `<button class="btn sm ghost" data-act="reopen" data-id="${j.id}">Reopen</button>` : `<button class="btn sm" data-act="done" data-id="${j.id}">Mark done</button>`}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+
+  // =================== LIVE TEAM REBALANCING BOARD ===================
+  let board = null;
+  let dragging = false;
+  function bindBoard() {
+    App.on('board-open', loadBoard);
+    $('#b-search').oninput = renderBoard;
+    App.every(5000, () => { if (!document.hidden && !dragging && !document.activeElement?.closest?.('#board') && !$('#mod-board').classList.contains('folded')) loadBoard(); });
+    const el = $('#board');
+    el.addEventListener('dragstart', (e) => {
+      const p = e.target.closest('[data-drag]');
+      if (!p) return;
+      dragging = true;
+      p.classList.add('dragging');
+      e.dataTransfer.setData('text/plain', p.dataset.drag);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragend', (e) => { dragging = false; e.target.closest?.('[data-drag]')?.classList.remove('dragging'); $$('.col.drop-ok').forEach(c => c.classList.remove('drop-ok')); if (boardStale) renderBoard(); });
+    el.addEventListener('dragover', (e) => { const c = e.target.closest('.col'); if (c) { e.preventDefault(); $$('.col.drop-ok').forEach(x => x !== c && x.classList.remove('drop-ok')); c.classList.add('drop-ok'); } });
+    el.addEventListener('dragleave', (e) => { const c = e.target.closest('.col'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('drop-ok'); });
+    el.addEventListener('drop', (e) => {
+      const c = e.target.closest('.col');
+      if (!c) return;
+      e.preventDefault();
+      c.classList.remove('drop-ok');
+      dragging = false;
+      const [kind, id] = e.dataTransfer.getData('text/plain').split(':');
+      const target = c.dataset.crew === 'pool' ? null : Number(c.dataset.crew);
+      if (kind === 'p') movePerson(Number(id), target);
+      if (kind === 'j') moveJob(Number(id), target);
+    });
+    el.addEventListener('change', (e) => {
+      const s = e.target;
+      if (s.dataset.movePerson) movePerson(Number(s.dataset.movePerson), s.value === 'pool' ? null : Number(s.value));
+      if (s.dataset.moveJob) moveJob(Number(s.dataset.moveJob), s.value === 'none' ? null : Number(s.value));
+    });
+  }
+  async function loadBoard() {
+    try { board = await api('GET', '/api/board'); renderBoard(); } catch (e) { fail(e); }
+  }
+  async function movePerson(id, crewId) {
+    try { board = await api('POST', '/api/board/move-worker', { worker_id: id, crew_id: crewId }); renderBoard(); toast('Moved'); loadAll(true); }
+    catch (e) { fail(e); loadBoard(); }
+  }
+  async function moveJob(id, crewId) {
+    try { board = await api('POST', '/api/board/move-job', { job_id: id, crew_id: crewId }); renderBoard(); toast('Job moved'); loadAll(true); }
+    catch (e) { fail(e); loadBoard(); }
+  }
+  let boardStale = false;
+  function renderBoard() {
+    if (!board) return;
+    if (dragging) { boardStale = true; return; } // never swap the DOM under a drag
+    boardStale = false;
+    const q = $('#b-search').value.trim().toLowerCase();
+    const crewOpts = (current) => `<option value="pool" ${current == null ? 'selected' : ''}>Pool</option>` + board.crews.map(c => `<option value="${c.id}" ${c.id === current ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    const person = (p, crewId, leaderId) => `<div class="person ${p.id === leaderId ? 'lead' : ''}" draggable="true" data-drag="p:${p.id}" style="${q && p.name.toLowerCase().includes(q) ? 'outline:3px solid var(--orange)' : ''}">
+        <span class="dot ${p.on_timer ? 'on' : ''}" title="${p.on_timer ? 'On a running timer' : 'Idle'}"></span>
+        <span class="nm">${esc(p.name)}${p.id === leaderId ? ' ★' : ''}</span><span class="small muted">${p.role === 'leader' ? 'L' : 'W'}</span>
+        <select data-move-person="${p.id}" aria-label="Move ${esc(p.name)}">${crewOpts(crewId)}</select></div>`;
+    const maxLoad = Math.max(1, ...board.crews.map(c => c.load_per_person || 0));
+    const jobOpts = (current) => `<option value="none" ${current == null ? 'selected' : ''}>No crew</option>` + board.crews.map(c => `<option value="${c.id}" ${c.id === current ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    const jobMini = (j, crewId) => `<div class="jobmini" draggable="${j.running ? 'false' : 'true'}" data-drag="j:${j.id}" title="${j.running ? 'Timer running: stop it before moving this job' : 'Drag to another crew'}">
+        <b>${esc(j.name)}</b> ${j.so_number ? `<span class="small">SO# ${esc(j.so_number)}</span>` : ''} ${j.running ? '<span class="small" style="color:var(--orange-light)">● running</span>' : ''}
+        <div class="small">${j.progress}% · left ${fmtMin(j.remaining_minutes)}</div>
+        <div class="progress"><span style="width:${j.progress}%"></span></div>
+        ${j.running ? '' : `<select data-move-job="${j.id}" aria-label="Move job">${jobOpts(crewId)}</select>`}</div>`;
+    $('#board').innerHTML = `
+      <div class="col pool" data-crew="pool"><h3>Worker Pool <span class="count badge">${board.pool.length}</span></h3>
+        <div class="stats">Not in any crew</div>
+        ${board.pool.map(p => person(p, null, null)).join('') || '<p class="empty">Everyone is in a crew.</p>'}
+        ${board.individual_jobs.length ? `<div class="col-section">Jobs without a crew</div>${board.individual_jobs.map(j => jobMini(j, null) + (j.worker_name ? `<div class="small muted" style="margin:-4px 0 6px 6px">→ ${esc(j.worker_name)}</div>` : '')).join('')}` : ''}
+      </div>
+      ${board.crews.map(c => `<div class="col" data-crew="${c.id}"><h3>${esc(c.name)} <span class="badge">${c.members.length}</span></h3>
+        <div class="stats">Lead: ${esc(c.leader_name || 'none')}<br>Planned ${fmtMin(c.planned_minutes)} · logged ${fmtMin(c.logged_minutes)}<br>
+        Left: <b>${fmtMin(c.remaining_minutes)}</b>${c.load_per_person != null ? ` · ${fmtMin(c.load_per_person)} per person` : ''}</div>
+        <div class="load" title="Remaining work per person"><span style="width:${Math.min(100, ((c.load_per_person || 0) / maxLoad) * 100)}%"></span></div>
+        <div class="col-section">People</div>
+        ${c.members.map(p => person(p, c.id, c.leader_id)).join('') || '<p class="empty small">Drop people here.</p>'}
+        <div class="col-section">Open jobs (${c.jobs.length})</div>
+        ${c.jobs.map(j => jobMini(j, c.id)).join('') || '<p class="empty small">No open jobs.</p>'}
+      </div>`).join('')}
+      ${board.crews.length ? '' : '<p class="empty">Create a crew to start rebalancing.</p>'}`;
+    $('#count-board').textContent = board.crews.length;
+    $('#b-updated').textContent = `Live. Updated ${new Date(board.updated_at).toLocaleTimeString()}. Orange dot = on a running timer.`;
+  }
+
+  // =================== TIMERS ===================
+  let timers = [];
+  function bindTimers() {
+    App.on('timers-open', loadTimers);
+    $('#t-filter').onchange = loadTimers;
+    $('#t-search').oninput = renderTimers;
+    App.every(10000, () => { if (!document.hidden && !$('#mod-timers').classList.contains('folded')) loadTimers(); });
+  }
+  async function loadTimers() {
+    try { timers = await api('GET', `/api/timers?status=${$('#t-filter').value}`); renderTimers(); } catch (e) { fail(e); }
+  }
+  function renderTimers() {
+    const q = $('#t-search').value.trim().toLowerCase();
+    const list = timers.filter(r => !q || `${r.job_name} ${r.so_number} ${r.crew_name || ''} ${r.worker_name || ''} ${r.fixture_name} ${r.participants.map(p => p.name).join(' ')}`.toLowerCase().includes(q));
+    $('#count-timers').textContent = timers.filter(r => !r.ended_at).length;
+    if (!list.length) { $('#t-list').innerHTML = '<p class="empty">No timers yet.</p>'; return; }
+    $('#t-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Status</th><th>Job</th><th>Fixture</th><th>Crew / Worker</th><th>People</th><th>Started</th><th>Minutes</th><th>Qty</th><th>Min/item</th><th>Notes</th></tr></thead><tbody>
+      ${list.map(r => `<tr><td>${r.ended_at ? '<span class="badge">Done</span>' : '<span class="badge in_progress">● Running</span>'}</td>
+        <td><b>${esc(r.job_name)}</b><div class="small mono">${esc(r.so_number || '')}</div></td><td>${esc(fixLabel(r))}</td>
+        <td>${esc(r.crew_name || r.worker_name || '-')}<div class="small muted">by ${esc(r.started_by_name)}</div></td>
+        <td class="small">${r.participants.map(p => `${esc(p.name)}${p.left_at && r.ended_at && p.left_at < r.ended_at ? ' (moved)' : ''}`).join(', ')}</td>
+        <td class="small">${fmtDate(r.started_at)}</td><td>${fmtMin(r.minutes)}</td><td>${r.qty_completed ?? '-'}</td><td><b>${r.minutes_per_item ?? '-'}</b></td>
+        <td class="small">${esc(r.notes || '')}${r.photo ? ` <a href="/api/photos/${esc(r.photo)}" target="_blank" rel="noopener">photo</a>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+
+  // =================== REPORTS ===================
+  function bindReports() {
+    App.on('reports-open', loadReports);
+    $('#r-days').onchange = loadReports;
+  }
+  async function loadReports() {
+    try {
+      const r = await api('GET', `/api/reports/rollups?days=${$('#r-days').value}`);
+      const dayCols = r.days.slice(-14);
+      $('#count-reports').textContent = r.per_worker.length;
+      $('#r-body').innerHTML = `
+        <h3 style="color:var(--teal-800);margin:4px 0 8px">Minutes per item by fixture <span class="small muted" style="font-weight:400">(all history: session minutes ÷ items completed)</span></h3>
+        ${r.per_fixture.length ? `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Min per item</th><th>Items made</th><th>Runs</th></tr></thead><tbody>
+          ${r.per_fixture.map(f => `<tr><td>${esc(fixLabel(f))}</td><td><b>${f.avg_minutes}</b></td><td>${f.total_qty}</td><td>${f.runs}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No completed timers yet.</p>'}
+        <h3 style="color:var(--teal-800);margin:18px 0 8px">Per person <span class="small muted" style="font-weight:400">(time counts for every person on the crew while the timer runs)</span></h3>
+        ${r.per_worker.length ? `<div class="table-scroll"><table class="list"><thead><tr><th>Person</th><th>Total time</th><th>Items credited</th><th>Min per item</th></tr></thead><tbody>
+          ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td><td>${fmtMin(w.minutes)}</td><td>${w.items}</td><td><b>${w.minutes_per_item ?? '-'}</b></td></tr>`).join('')}</tbody></table></div>
+        <h3 style="color:var(--teal-800);margin:18px 0 8px">Daily rollup (minutes)</h3>
+        <div class="table-scroll"><table class="list heat"><thead><tr><th>Person</th>${dayCols.map(d => `<th>${d.slice(5)}</th>`).join('')}</tr></thead><tbody>
+          ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td>${dayCols.map(d => `<td class="v">${w.daily[d] ? Math.round(w.daily[d]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <h3 style="color:var(--teal-800);margin:18px 0 8px">Weekly rollup (weeks start Monday)</h3>
+        <div class="table-scroll"><table class="list heat"><thead><tr><th>Person</th>${r.weeks.map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>
+          ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td>${r.weeks.map(d => `<td class="v">${w.weekly[d] ? fmtMin(w.weekly[d]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <p class="small muted">Time zone: ${esc(r.timezone)}</p>` : '<p class="empty">No logged time in this period.</p>'}`;
+    } catch (e) { fail(e); }
+  }
+})();
