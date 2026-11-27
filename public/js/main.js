@@ -1,5 +1,6 @@
 'use strict';
 (async function boot() {
+  if (window.WCTheme) WCTheme.sync();
   App.routes['/account'] = App.accountView;
   try {
     const r = await App.api('GET', '/api/me', undefined, { noRedirect: true });

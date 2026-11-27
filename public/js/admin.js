@@ -122,18 +122,40 @@
         </div>
         <p class="small muted" style="margin:0 0 12px">Each report is a saved snapshot. Generating the same week again saves a new version; older versions are kept. Open a report to print it (black &amp; white, ink-saving).</p>
         ${subBox('weekly-list', 'Saved weekly reports', '<div id="wk-list"></div>')}`)}
+      ${moduleBox('colors', 'COLOR SCHEME', `
+        <p class="small muted" style="margin:0 0 12px">Pick a scheme to switch the colors of the whole app: dashboard, tablets, TV board and sign-in page, on every device.</p>
+        <div class="sub-label">Built-in schemes</div>
+        <div class="scheme-grid" id="cs-presets"></div>
+        <div class="sub-label">Your schemes</div>
+        <div class="scheme-grid" id="cs-custom"></div>
+        ${subBox('colors-editor', 'Create your own scheme', `
+          <form id="cs-form" class="scheme-form" autocomplete="off">
+            <div class="grid">
+              <label class="field wide">Scheme name<input type="text" id="cs-name" maxlength="40" placeholder="e.g. Shop floor night"></label>
+              ${WCTheme.KEYS.map(k => `<label class="field">${WCTheme.LABELS[k]}<span class="color-pick"><input type="color" id="cs-${k}" data-key="${k}"><input type="text" id="cs-${k}-hex" data-hex="${k}" maxlength="7" spellcheck="false"></span></label>`).join('')}
+            </div>
+            <p class="small" id="cs-warn"></p>
+            <div class="scheme-preview" id="cs-preview"></div>
+            <div class="actions">
+              <button type="submit" class="btn primary" id="cs-save">Save &amp; use</button>
+              <button type="button" class="btn" id="cs-save-only">Save</button>
+              <button type="button" class="btn ghost" id="cs-preview-btn">Preview on this screen</button>
+              <button type="button" class="btn ghost" id="cs-cancel" hidden>Stop preview</button>
+              <button type="button" class="btn ghost" id="cs-new">Start over</button>
+            </div>
+          </form>`)}`)}
     `;
     // Dashboard layout (Phase 1, step 1.1): board on top, then two pairs side by side, then timers and rollups.
     const grid = document.createElement('div');
     grid.className = 'dash-grid';
-    [['board', true], ['workers'], ['crews'], ['fixtures'], ['jobs'], ['timers', true], ['reports', true], ['weekly', true]].forEach(([id, wide]) => {
+    [['board', true], ['workers'], ['crews'], ['fixtures'], ['jobs'], ['timers', true], ['reports', true], ['weekly', true], ['colors', true]].forEach(([id, wide]) => {
       const m = $(`#mod-${id}`);
       if (wide) m.classList.add('span-2');
       grid.appendChild(m);
     });
     v.appendChild(grid);
     App.bindFolds(v);
-    bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports(); bindWeekly();
+    bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports(); bindWeekly(); bindColors();
     v.addEventListener('click', (e) => {
       const ex = e.target.closest('[data-export]');
       if (ex) return App.downloadCSV(ex.dataset.export);
@@ -156,6 +178,7 @@
     if (id === 'board') { $('#b-search').value = ''; renderBoard(); }
     if (id === 'timers') { $('#t-filter').value = 'all'; $('#t-search').value = ''; loadTimers(); }
     if (id === 'reports') { $('#r-days').value = '14'; loadReports(); }
+    if (id === 'colors') { $('#cs-new').click(); }
     toast('Cleared');
   }
 
@@ -859,6 +882,147 @@
         <td class="row-actions"><div class="row-acts"><a class="btn sm ghost" href="/report?id=${r.id}" target="_blank" rel="noopener">Open</a>
           <a class="btn sm" href="/report?id=${r.id}&print=1" target="_blank" rel="noopener">🖨 Print</a></div></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="empty">No weekly reports yet. Pick a week and press Generate.</p>';
+  }
+
+  // =================== COLOR SCHEMES ===================
+  const CS = { custom: [], active: null, editing: null, previewing: false };
+  const swatches = (c) => `<span class="swatches">${WCTheme.KEYS.map(k => `<i style="background:${c[k]}" title="${WCTheme.LABELS[k]} ${c[k]}"></i>`).join('')}</span>`;
+  const sameColors = (a, b) => a && b && WCTheme.KEYS.every(k => String(a[k]).toLowerCase() === String(b[k]).toLowerCase());
+  function isActive(id, colors) {
+    const a = CS.active;
+    if (!a) return id === 'wirecrew-teal';
+    return a.id === id && (!a.colors || !colors || sameColors(a.colors, colors));
+  }
+  function schemeCard(s, custom) {
+    const on = isActive(custom ? `custom-${s.id}` : s.id, s.colors);
+    const mode = WCTheme.isDark(s.colors) ? 'Dark' : 'Light';
+    return `<div class="scheme-card${on ? ' on' : ''}" data-scheme="${custom ? `custom-${s.id}` : s.id}">
+      <div class="scheme-mini" style="background:${s.colors.bg}">
+        <span class="mini-bar" style="background:${WCTheme.mix(s.colors.primary, '#000000', 0.6)}"><b style="background:${s.colors.accent}"></b></span>
+        <span class="mini-card" style="background:${s.colors.surface};color:${s.colors.text}">Aa<b style="background:${s.colors.primary}"></b><b style="background:${s.colors.accent}"></b></span>
+      </div>
+      <div class="scheme-info"><b>${esc(s.name)}</b>${on ? '<span class="badge in-use">IN USE</span>' : ''}
+        <span class="small muted">${esc(s.note || (custom ? `${mode} · by ${s.created_by_name || 'admin'}` : mode))}</span>${swatches(s.colors)}</div>
+      <div class="row-acts">
+        ${on ? '' : `<button type="button" class="btn sm primary" data-cs-use>Use</button>`}
+        <button type="button" class="btn sm ghost" data-cs-copy>${custom ? 'Edit' : 'Copy & edit'}</button>
+        ${custom && !on ? '<button type="button" class="btn sm danger" data-cs-del>Delete</button>' : ''}
+      </div></div>`;
+  }
+  function findScheme(key) {
+    if (key.startsWith('custom-')) { const c = CS.custom.find(x => `custom-${x.id}` === key); return c && { ...c, key, custom: true }; }
+    const p = WCTheme.PRESETS.find(x => x.id === key); return p && { ...p, key };
+  }
+  function renderSchemes() {
+    $('#cs-presets').innerHTML = WCTheme.PRESETS.map(p => schemeCard(p, false)).join('');
+    $('#cs-custom').innerHTML = CS.custom.length ? CS.custom.map(c => schemeCard(c, true)).join('')
+      : '<p class="empty">No schemes of your own yet. Use "Create your own scheme" below, or press "Copy &amp; edit" on any scheme.</p>';
+    $('#count-colors').textContent = WCTheme.PRESETS.length + CS.custom.length;
+  }
+  async function useScheme(s) {
+    const theme = { id: s.key, name: s.name, colors: s.colors };
+    try {
+      const r = await api('PUT', '/api/theme', theme);
+      CS.active = r.theme; CS.previewing = false; $('#cs-cancel').hidden = true;
+      WCTheme.use(r.theme);
+      toast(`Color scheme "${s.name}" is now used on every device`);
+      renderSchemes();
+    } catch (err) { fail(err); }
+  }
+  function formColors() {
+    const c = {};
+    WCTheme.KEYS.forEach(k => { c[k] = $(`#cs-${k}`).value.toLowerCase(); });
+    return c;
+  }
+  function fillForm(name, colors, editingId) {
+    CS.editing = editingId || null;
+    $('#cs-name').value = name || '';
+    WCTheme.KEYS.forEach(k => { $(`#cs-${k}`).value = colors[k]; $(`#cs-${k}-hex`).value = colors[k]; });
+    $('#subtitle-colors-editor').textContent = editingId ? `Edit scheme: ${name}` : 'Create your own scheme';
+    $('#cs-save-only').textContent = editingId ? 'Save changes' : 'Save';
+    formChanged();
+  }
+  function formChanged() {
+    const c = formColors();
+    const ratio = WCTheme.contrast(c.text, c.surface), ratioBg = WCTheme.contrast(c.text, c.bg);
+    const warn = $('#cs-warn');
+    if (ratio < 4.5 || ratioBg < 3) {
+      warn.className = 'small warn-note';
+      warn.textContent = `Text may be hard to read (contrast ${ratio.toFixed(1)}:1 on cards). Pick a lighter or darker text color.`;
+    } else { warn.className = 'small muted'; warn.textContent = `Readability looks good (text contrast ${ratio.toFixed(1)}:1). ${WCTheme.isDark(c) ? 'Dark' : 'Light'} scheme.`; }
+    const v = WCTheme.derive(c).vars;
+    $('#cs-preview').innerHTML = `<div class="pv" style="background:${c.bg};color:${v.ink}">
+      <div class="pv-top" style="background:linear-gradient(90deg, ${v.deepest}, ${v['teal-900']})"><b style="color:#fff">WIRECREW</b><span class="pv-tag" style="background:${v['aplate-2']};color:${v['on-accent']}">Assemble the Crew. Power the Wire.</span></div>
+      <div class="pv-body"><div class="pv-card" style="background:${c.surface};border-color:${v.line}">
+        <div class="pv-head" style="background:linear-gradient(90deg, ${v['modhead-1']}, ${v['modhead-2']});color:${v['on-modhead']};border-bottom:2px solid ${c.accent}">MODULE TITLE</div>
+        <div style="padding:10px 12px"><div style="color:${v.head};font-weight:700">Heading text</div><div style="color:${v.muted}">Secondary text</div>
+          <div class="pv-field" style="background:${v.field};border-color:${v.line};color:${v.placeholder}">Input field</div>
+          <span class="pv-btn" style="background:${v['teal-600']};color:${v['on-plate']}">Button</span> <span class="pv-btn" style="background:${c.accent};color:${v['on-accent']}">Save</span> <a style="color:${v['accent-text']}">Link</a></div></div>
+        <div class="pv-plate" style="background:repeating-linear-gradient(135deg, ${v['plate-1']} 0 10px, ${v['plate-2']} 10px 20px);color:${v['on-plate']}"><b>CREW CARD</b><small style="color:${v['on-plate-soft']}">Lead · 3 workers</small></div>
+        <div class="pv-plate" style="background:repeating-linear-gradient(135deg, ${v['aplate-1']} 0 10px, ${v['aplate-2']} 10px 20px);color:${v['on-accent']}"><b>WORKER POOL</b><small>2 people</small></div>
+      </div></div>`;
+    if (CS.previewing) WCTheme.apply({ id: 'preview', name: 'Preview', colors: c });
+  }
+  function stopPreview() {
+    CS.previewing = false; $('#cs-cancel').hidden = true;
+    WCTheme.apply(CS.active);
+  }
+  async function saveForm(andUse) {
+    const name = $('#cs-name').value.trim();
+    if (!name) { $('#cs-name').focus(); return fail(new Error('Give the color scheme a name')); }
+    const colors = formColors();
+    try {
+      const r = CS.editing ? await api('PUT', `/api/schemes/${CS.editing}`, { name, colors }) : await api('POST', '/api/schemes', { name, colors });
+      toast(CS.editing ? `Scheme "${name}" updated` : `Scheme "${name}" saved`);
+      await loadSchemes();
+      if (CS.editing && CS.active && CS.active.id === `custom-${r.id}`) { CS.active = { ...CS.active, name, colors }; WCTheme.use(CS.active); }
+      if (andUse) await useScheme({ key: `custom-${r.id}`, name, colors });
+      else if (CS.previewing) stopPreview();
+      fillForm(name, colors, r.id);
+      renderSchemes();
+    } catch (err) { fail(err); }
+  }
+  async function loadSchemes() {
+    try {
+      const [list, t] = await Promise.all([api('GET', '/api/schemes'), api('GET', '/api/theme')]);
+      CS.custom = list; CS.active = t.theme;
+    } catch (err) { return fail(err); }
+    if (!CS.touched && !CS.editing) fillForm('', (CS.active && CS.active.colors) || WCTheme.PRESETS[0].colors, null);
+    renderSchemes();
+  }
+  function bindColors() {
+    const cur = (CS.active && CS.active.colors) || WCTheme.PRESETS[0].colors;
+    fillForm('', cur, null);
+    $('#cs-form').addEventListener('input', (e) => {
+      const k = e.target.dataset.key, h = e.target.dataset.hex;
+      if (k) $(`#cs-${k}-hex`).value = e.target.value;
+      if (h) { let val = e.target.value.trim(); if (!val.startsWith('#')) val = '#' + val; if (/^#[0-9a-fA-F]{6}$/.test(val)) $(`#cs-${h}`).value = val.toLowerCase(); else return; }
+      if (k || h) { CS.touched = true; formChanged(); }
+    });
+    $('#cs-form').onsubmit = (e) => { e.preventDefault(); saveForm(true); };
+    $('#cs-save-only').onclick = () => saveForm(false);
+    $('#cs-preview-btn').onclick = () => { CS.previewing = true; $('#cs-cancel').hidden = false; formChanged(); toast('Previewing on this screen only. Save & use to apply everywhere.'); };
+    $('#cs-cancel').onclick = stopPreview;
+    $('#cs-new').onclick = () => { if (CS.previewing) stopPreview(); fillForm('', (CS.active && CS.active.colors) || WCTheme.PRESETS[0].colors, null); };
+    $('#mod-colors').addEventListener('click', async (e) => {
+      const card = e.target.closest('[data-scheme]');
+      if (!card) return;
+      const s = findScheme(card.dataset.scheme);
+      if (!s) return;
+      if (e.target.closest('[data-cs-use]')) return useScheme(s);
+      if (e.target.closest('[data-cs-copy]')) {
+        fillForm(s.custom ? s.name : `${s.name} (copy)`, s.colors, s.custom ? s.id : null);
+        const sub = $('#sub-colors-editor');
+        if (sub.classList.contains('folded')) sub.querySelector('.sub-head').click();
+        sub.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (e.target.closest('[data-cs-del]')) {
+        if (!(await App.confirm(`Delete the color scheme "${s.name}"?`, 'Delete'))) return;
+        try { await api('DELETE', `/api/schemes/${s.id}`, {}); toast('Scheme deleted'); if (CS.editing === s.id) fillForm('', s.colors, null); loadSchemes(); } catch (err) { fail(err); }
+      }
+    });
+    loadSchemes();
   }
 
   // =================== TIMERS ===================

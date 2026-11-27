@@ -1378,6 +1378,63 @@ function createApp(opts = {}) {
     return boardData(db);
   }));
 
+  // ---- color schemes: the active scheme is app-wide (every device), custom schemes are saved in the DB ----
+  const SCHEME_KEYS = ['bg', 'surface', 'primary', 'accent', 'text'];
+  const cleanColors = (c) => {
+    const out = {};
+    for (const k of SCHEME_KEYS) {
+      const v = String(c?.[k] || '').trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(v)) throw bad(`Pick a valid color for ${k}`);
+      out[k] = v;
+    }
+    return out;
+  };
+  const cleanSchemeName = (n) => {
+    const v = String(n || '').trim().slice(0, 40);
+    if (!v) throw bad('Give the color scheme a name');
+    return v;
+  };
+  const getTheme = async () => {
+    const r = await db.one("SELECT value FROM meta WHERE key='theme'");
+    try { return r ? JSON.parse(r.value) : null; } catch { return null; }
+  };
+  app.get('/api/theme', wrap(async () => ({ theme: await getTheme() })));
+  app.put('/api/theme', admin, wrap(async (req) => {
+    const b = req.body || {};
+    const theme = { id: String(b.id || 'custom').slice(0, 60), name: cleanSchemeName(b.name), colors: b.colors ? cleanColors(b.colors) : null,
+      set_by: req.user.id, set_at: now() };
+    await db.run(`INSERT INTO meta(key,value) VALUES ('theme', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(theme)]);
+    return { theme };
+  }));
+  const schemeRow = (r) => ({ id: r.id, name: r.name, colors: JSON.parse(r.colors), created_by_name: r.created_by_name, created_at: r.created_at, updated_at: r.updated_at });
+  app.get('/api/schemes', admin, wrap(async () => (await db.all(
+    'SELECT s.*, u.name created_by_name FROM color_schemes s LEFT JOIN users u ON u.id=s.created_by ORDER BY s.name')).map(schemeRow)));
+  app.post('/api/schemes', admin, wrap(async (req) => {
+    const name = cleanSchemeName(req.body?.name), colors = cleanColors(req.body?.colors), t = now();
+    const r = await db.one('INSERT INTO color_schemes(name,colors,created_by,created_at,updated_at) VALUES (?,?,?,?,?) RETURNING id',
+      [name, JSON.stringify(colors), req.user.id, t, t]);
+    return { id: r.id, name, colors };
+  }));
+  app.put('/api/schemes/:id', admin, wrap(async (req) => {
+    const id = Number(req.params.id);
+    const name = cleanSchemeName(req.body?.name), colors = cleanColors(req.body?.colors);
+    const found = await db.one('SELECT id FROM color_schemes WHERE id=?', [id]);
+    if (!found) throw new HttpError(404, 'Color scheme not found');
+    await db.run('UPDATE color_schemes SET name=?, colors=?, updated_at=? WHERE id=?', [name, JSON.stringify(colors), now(), id]);
+    const cur = await getTheme();
+    if (cur && cur.id === `custom-${id}`) {
+      await db.run("UPDATE meta SET value=? WHERE key='theme'", [JSON.stringify({ ...cur, name, colors })]);
+    }
+    return { id, name, colors };
+  }));
+  app.delete('/api/schemes/:id', admin, wrap(async (req) => {
+    const id = Number(req.params.id);
+    const cur = await getTheme();
+    if (cur && cur.id === `custom-${id}`) throw bad('This scheme is in use. Switch to another scheme first.');
+    await db.run('DELETE FROM color_schemes WHERE id=?', [id]);
+    return { ok: true };
+  }));
+
   // ---- timers & reports ----
   app.get('/api/timers', admin, wrap((req) => listRuns(db, String(req.query.status || 'all'), Math.min(1000, Number(req.query.limit) || 200))));
   // ---- weekly reports: every generated report is saved (a re-run of a week is saved as a new version) ----
@@ -1425,7 +1482,7 @@ function createApp(opts = {}) {
 
   // ---- full data backup (admin): every table as JSON ----
   app.get('/api/admin/backup', admin, wrap(async (req, res) => {
-    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events', 'fixture_history_resets', 'weekly_reports'];
+    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events', 'fixture_history_resets', 'weekly_reports', 'color_schemes'];
     const out = { app: 'WIRECREW', version: APP_VERSION, exported_at: new Date().toISOString(), tables: {} };
     for (const t of tables) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     out.tables.users = out.tables.users.map(({ password_hash, ...u }) => u);

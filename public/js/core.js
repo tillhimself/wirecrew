@@ -6,7 +6,7 @@ const App = window.App = {
   timers: [],
 };
 
-App.LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#0e5e5c" stroke="#3bb5af" stroke-width="2"/><path d="M8 40 C 18 40, 20 24, 32 24 S 46 40, 56 40" fill="none" stroke="#6cc9c2" stroke-width="3" stroke-linecap="round"/><path d="M35 8 L22 35 H31 L27 56 L43 27 H33 Z" fill="#f2811d" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+App.LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" style="fill:var(--teal-700);stroke:var(--teal-400)" stroke-width="2"/><path d="M8 40 C 18 40, 20 24, 32 24 S 46 40, 56 40" fill="none" style="stroke:var(--teal-300)" stroke-width="3" stroke-linecap="round"/><path d="M35 8 L22 35 H31 L27 56 L43 27 H33 Z" style="fill:var(--orange)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 App.CHEV = `<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7l5 6 5-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 App.TAGLINE = 'Assemble the Crew. Power the Wire.';
 App.MOUNTING = ['Pendant', 'Surface Mount', 'Wall Mount', 'Recessed'];

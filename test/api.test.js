@@ -29,6 +29,7 @@ class Client {
   get(u) { return this.req('GET', u); }
   post(u, b) { return this.req('POST', u, b ?? {}); }
   put(u, b) { return this.req('PUT', u, b); }
+  del(u, b) { return this.req('DELETE', u, b ?? {}); }
   async login(username, password) {
     const r = await this.post('/api/login', { username, password });
     assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -519,6 +520,28 @@ test('weekly report: generate, saved in the database, listed, readable', async (
   assert.equal((await S.L.get('/api/reports/weekly')).status, 403);
   const empty = ok(await A.post('/api/reports/weekly', { week_start: '2020-01-06' }));
   assert.equal(empty.summary.timer_minutes, 0);
+});
+
+test('color schemes: app-wide theme, custom schemes saved in the database', async () => {
+  const anon = new Client();
+  assert.equal(ok(await anon.get('/api/theme')).theme, null, 'no scheme picked yet: default look');
+  assert.equal((await S.L.put('/api/theme', { id: 'iron-ore', name: 'x' })).status, 403, 'only admins change the scheme');
+  const set = ok(await A.put('/api/theme', { id: 'iron-ore', name: 'Iron Ore & Terracotta', colors: { bg: '#2C2C2B', surface: '#434341', primary: '#b6b7b0', accent: '#c8643b', text: '#ffffff' } }));
+  assert.equal(set.theme.colors.bg, '#2c2c2b');
+  assert.equal(ok(await anon.get('/api/theme')).theme.id, 'iron-ore', 'signed-out pages (login) see the scheme too');
+  assert.equal((await A.post('/api/schemes', { name: 'Bad', colors: { bg: 'red' } })).status, 400);
+  assert.equal((await A.post('/api/schemes', { name: '', colors: set.theme.colors })).status, 400);
+  const mine = ok(await A.post('/api/schemes', { name: 'Night shift', colors: { ...set.theme.colors, accent: '#ff0000' } }));
+  ok(await A.put('/api/theme', { id: `custom-${mine.id}`, name: 'Night shift', colors: { ...set.theme.colors, accent: '#ff0000' } }));
+  assert.equal((await A.del(`/api/schemes/${mine.id}`, {})).status, 400, 'cannot delete the scheme in use');
+  ok(await A.put(`/api/schemes/${mine.id}`, { name: 'Night shift 2', colors: { ...set.theme.colors, accent: '#00ff00' } }));
+  const t = ok(await anon.get('/api/theme')).theme;
+  assert.equal(t.name, 'Night shift 2'); assert.equal(t.colors.accent, '#00ff00', 'editing the scheme in use updates every device');
+  const list = ok(await A.get('/api/schemes'));
+  assert.equal(list.length, 1); assert.equal(list[0].created_by_name.length > 0, true);
+  ok(await A.put('/api/theme', { id: 'wirecrew-teal', name: 'WIRECREW Teal' }));
+  ok(await A.del(`/api/schemes/${mine.id}`, {}));
+  assert.equal(ok(await A.get('/api/schemes')).length, 0);
 });
 
 test('login throttling', async () => {
