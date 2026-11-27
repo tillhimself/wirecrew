@@ -8,7 +8,7 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/(admin|tablet|tv|account|login)", "destination": "/index.html" }
+    { "source": "/(admin|tablet|tv|account|login|report)", "destination": "/index.html" }
   ],
   "headers": [
     { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

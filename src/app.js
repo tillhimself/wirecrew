@@ -570,6 +570,104 @@ function createApp(opts = {}) {
     return date.toISOString().slice(0, 10);
   }
 
+  // ---------- weekly report ----------
+  // Local midnight (in the app time zone) of a YYYY-MM-DD date, as epoch ms.
+  function tzMidnight(date) {
+    const guess = Date.parse(`${date}T00:00:00Z`);
+    const off = (ms) => {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        .formatToParts(new Date(ms)).map(v => [v.type, v.value]));
+      return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - ms;
+    };
+    let t = guess - off(guess);
+    t = guess - off(t); // settle across a DST change
+    return t;
+  }
+  const addDays = (date, n) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+  async function weeklyReport(x, weekStart) {
+    const start = tzMidnight(weekStart);
+    const endDate = addDays(weekStart, 7);
+    const end = tzMidnight(endDate);
+    const t = now();
+    const clip = (a, b) => Math.max(0, Math.min(b ?? t, end) - Math.max(a, start));
+    const days = [...Array(7)].map((_, i) => addDays(weekStart, i));
+    const runs = await x.all(`
+      SELECT r.*, j.name job_name, j.so_number, ji.fixture_id, f.name fixture_name, f.size fixture_size, f.time_per_item,
+             c.name crew_name, w.name worker_name
+      FROM runs r JOIN jobs j ON j.id=r.job_id JOIN job_items ji ON ji.id=r.job_item_id JOIN fixtures f ON f.id=ji.fixture_id
+      LEFT JOIN crews c ON c.id=r.owner_crew_id LEFT JOIN users w ON w.id=r.owner_worker_id
+      WHERE r.reset_at IS NULL AND r.started_at < ? AND COALESCE(r.ended_at, ?) > ?`, [end, t, start]);
+    const parts = await x.all(`
+      SELECT p.*, u.name FROM run_participants p JOIN runs r ON r.id=p.run_id JOIN users u ON u.id=p.user_id
+      WHERE r.reset_at IS NULL AND p.joined_at < ? AND COALESCE(p.left_at, ?) > ?`, [end, t, start]);
+    const madeIn = (r) => r.ended_at && r.ended_at >= start && r.ended_at < end ? (r.qty_completed || 0) : 0;
+    const add = (m, k, init) => { if (!m.has(k)) m.set(k, init()); return m.get(k); };
+    const sessions = new Set();
+    let totalMs = 0, totalItems = 0;
+    const crews = new Map(), jobs = new Map(), fixtures = new Map(), people = new Map();
+    for (const r of runs) {
+      const ms = clip(r.started_at, r.ended_at), q = madeIn(r);
+      totalMs += ms; totalItems += q; sessions.add(r.session_id || r.id);
+      const ck = r.owner_crew_id ? `c${r.owner_crew_id}` : `w${r.owner_worker_id}`;
+      const c = add(crews, ck, () => ({ name: r.crew_name || `${r.worker_name} (individual)`, ms: 0, items: 0, jobs: new Set() }));
+      c.ms += ms; c.items += q; c.jobs.add(r.job_id);
+      const j = add(jobs, r.job_id, () => ({ id: r.job_id, ms: 0, items: 0 }));
+      j.ms += ms; j.items += q;
+      const f = add(fixtures, r.fixture_id, () => ({ name: r.fixture_name, size: r.fixture_size, admin_time: r.time_per_item, ms: 0, items: 0, sessions: new Set(), doneMs: 0 }));
+      f.ms += ms; f.items += q;
+    }
+    // minutes per item this week: whole sessions that finished this week with a quantity
+    const finished = runs.filter(r => r.qty_completed > 0 && r.ended_at >= start && r.ended_at < end);
+    for (const r of finished) {
+      const sid = r.session_id || r.id;
+      const seg = await x.all('SELECT started_at, ended_at FROM runs WHERE (id=? OR session_id=?) AND reset_at IS NULL', [sid, sid]);
+      const f = fixtures.get(r.fixture_id);
+      if (f && !f.sessions.has(sid)) { f.sessions.add(sid); f.doneMs += seg.reduce((s, o) => s + ((o.ended_at || t) - o.started_at), 0); f.doneItems = (f.doneItems || 0) + r.qty_completed; }
+    }
+    for (const p of parts) {
+      const o = add(people, p.user_id, () => ({ name: p.name, ms: 0, daily: Object.fromEntries(days.map(d => [d, 0])) }));
+      const a = Math.max(p.joined_at, start), b = Math.min(p.left_at ?? t, end);
+      if (b <= a) continue;
+      o.ms += b - a;
+      for (let i = 0; i < 7; i++) {
+        const ds = tzMidnight(days[i]), de = tzMidnight(addDays(days[i], 1));
+        o.daily[days[i]] += Math.max(0, Math.min(b, de) - Math.max(a, ds));
+      }
+    }
+    const jobRows = await jobDetails(x, `(j.id = ANY(?::int[]) OR (j.completed_at >= ? AND j.completed_at < ?) OR (j.created_at >= ? AND j.created_at < ?))`,
+      [[...jobs.keys()], start, end, start, end]);
+    const events = await x.all(`SELECT e.type, COUNT(*)::int n FROM job_events e WHERE e.created_at >= ? AND e.created_at < ? GROUP BY e.type`, [start, end]);
+    const ev = Object.fromEntries(events.map(e => [e.type, e.n]));
+    const resets = await x.all(`SELECT e.created_at, e.minutes, u.name user_name, j.name job_name, j.so_number, f.name fixture_name
+      FROM job_events e LEFT JOIN users u ON u.id=e.user_id JOIN jobs j ON j.id=e.job_id LEFT JOIN job_items ji ON ji.id=e.job_item_id LEFT JOIN fixtures f ON f.id=ji.fixture_id
+      WHERE e.type='reset' AND e.created_at >= ? AND e.created_at < ? ORDER BY e.created_at`, [start, end]);
+    const min = (ms) => round2(ms / 60000);
+    return {
+      week_start: weekStart, week_end: addDays(weekStart, 6), timezone: tz, generated_at: t, days,
+      summary: {
+        timer_minutes: min(totalMs), items_made: totalItems, timer_sessions: sessions.size,
+        people_worked: [...people.values()].filter(p => p.ms > 0).length,
+        jobs_worked: jobs.size, jobs_completed: jobRows.filter(j => j.completed_at >= start && j.completed_at < end).length,
+        jobs_created: jobRows.filter(j => j.created_at >= start && j.created_at < end).length,
+        minutes_per_item: totalItems ? round2(totalMs / 60000 / totalItems) : null,
+        pauses: ev.pause || 0, resets: ev.reset || 0,
+      },
+      crews: [...crews.values()].map(c => ({ name: c.name, minutes: min(c.ms), items: c.items, jobs: c.jobs.size })).sort((a, b) => b.minutes - a.minutes),
+      people: [...people.values()].filter(p => p.ms > 0).map(p => ({ name: p.name, minutes: min(p.ms), daily: Object.fromEntries(Object.entries(p.daily).map(([k, v]) => [k, min(v)])) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      jobs: jobRows.map(j => {
+        const w = jobs.get(j.id) || { ms: 0, items: 0 };
+        return { so_number: j.so_number, name: j.name, assigned: j.crew_name || j.worker_name || '', status: j.status,
+          planned_minutes: j.planned_minutes, logged_total: j.logged_minutes, logged_week: min(w.ms), items_week: w.items,
+          done_qty: j.done_qty, total_qty: j.total_qty, progress: j.progress, completed_at: j.completed_at, over_plan: j.planned_minutes != null && j.logged_minutes > j.planned_minutes };
+      }).sort((a, b) => (b.logged_week - a.logged_week) || String(a.so_number).localeCompare(String(b.so_number))),
+      fixtures: [...fixtures.values()].map(f => ({ label: `${f.name}${f.size ? ` (${f.size})` : ''}`, minutes: min(f.ms), items: f.items,
+        min_per_item: f.doneItems ? round2(f.doneMs / 60000 / f.doneItems) : null, admin_time: f.admin_time ?? null })).sort((a, b) => b.minutes - a.minutes),
+      resets: resets.map(r => ({ at: r.created_at, minutes: r.minutes, user: r.user_name, job: `${r.so_number ? `SO# ${r.so_number} ` : ''}${r.job_name}`, fixture: r.fixture_name })),
+    };
+  }
+
   async function rollups(x, days = 14) {
     const t = now();
     const since = t - days * 86400000;
@@ -1282,6 +1380,34 @@ function createApp(opts = {}) {
 
   // ---- timers & reports ----
   app.get('/api/timers', admin, wrap((req) => listRuns(db, String(req.query.status || 'all'), Math.min(1000, Number(req.query.limit) || 200))));
+  // ---- weekly reports: every generated report is saved (a re-run of a week is saved as a new version) ----
+  const weekOf = (v) => {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+    return weekKey(d ? tzMidnight(d) + 12 * 3600000 : now());
+  };
+  app.get('/api/reports/weekly', admin, wrap(async () => {
+    const rows = await db.all(`SELECT r.id, r.week_start, r.week_end, r.timezone, r.created_at, u.name created_by_name, r.data
+      FROM weekly_reports r LEFT JOIN users u ON u.id=r.created_by ORDER BY r.week_start DESC, r.created_at DESC`);
+    const thisWeek = weekKey(now());
+    return { this_week: thisWeek, last_week: addDays(thisWeek, -7), reports: rows.map(r => {
+      const s = JSON.parse(r.data).summary || {};
+      return { id: r.id, week_start: r.week_start, week_end: r.week_end, created_at: r.created_at, created_by_name: r.created_by_name,
+        timer_minutes: s.timer_minutes, items_made: s.items_made, jobs_completed: s.jobs_completed };
+    }) };
+  }));
+  app.post('/api/reports/weekly', admin, wrap(async (req) => {
+    const weekStart = weekOf(req.body?.week_start);
+    if (tzMidnight(weekStart) > now()) throw bad('That week has not started yet');
+    const data = await weeklyReport(db, weekStart);
+    const row = await db.one('INSERT INTO weekly_reports(week_start,week_end,timezone,data,created_by,created_at) VALUES (?,?,?,?,?,?) RETURNING id',
+      [data.week_start, data.week_end, tz, JSON.stringify(data), req.user.id, now()]);
+    return { id: row.id, ...data };
+  }));
+  app.get('/api/reports/weekly/:id', admin, wrap(async (req) => {
+    const r = await db.one(`SELECT r.*, u.name created_by_name FROM weekly_reports r LEFT JOIN users u ON u.id=r.created_by WHERE r.id=?`, [Number(req.params.id)]);
+    if (!r) throw new HttpError(404, 'Report not found');
+    return { id: r.id, created_at: r.created_at, created_by_name: r.created_by_name, ...JSON.parse(r.data) };
+  }));
   app.get('/api/reports/rollups', admin, wrap((req) => rollups(db, Math.min(120, Math.max(1, Number(req.query.days) || 14)))));
   app.get('/api/tv', admin, wrap(async () => ({
     jobs: await jobDetails(db, "j.status <> 'done'"), board: await boardData(db), running: await listRuns(db, 'running'), updated_at: now(),
@@ -1299,7 +1425,7 @@ function createApp(opts = {}) {
 
   // ---- full data backup (admin): every table as JSON ----
   app.get('/api/admin/backup', admin, wrap(async (req, res) => {
-    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events', 'fixture_history_resets'];
+    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events', 'fixture_history_resets', 'weekly_reports'];
     const out = { app: 'WIRECREW', version: APP_VERSION, exported_at: new Date().toISOString(), tables: {} };
     for (const t of tables) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     out.tables.users = out.tables.users.map(({ password_hash, ...u }) => u);
@@ -1418,7 +1544,7 @@ function createApp(opts = {}) {
   // ---- static front end (local / Docker; on Vercel the CDN serves public/) ----
   const pub = path.join(__dirname, '..', 'public');
   app.use(express.static(pub, { index: false, maxAge: '1h', setHeaders: (res, p) => { if (/\.(html|webmanifest)$/.test(p) || p.endsWith('sw.js')) res.set('Cache-Control', 'no-cache'); } }));
-  app.get(['/', '/admin', '/tablet', '/tv', '/account', '/login'], (req, res) => {
+  app.get(['/', '/admin', '/tablet', '/tv', '/account', '/login', '/report'], (req, res) => {
     res.set('Cache-Control', 'no-cache');
     res.sendFile(path.join(pub, 'index.html'));
   });

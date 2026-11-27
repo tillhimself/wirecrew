@@ -164,7 +164,7 @@ App.shell = function (active) {
   const links = u.role === 'admin'
     ? [['/admin', 'Dashboard'], ['/tablet', 'Tablet'], ['/tv', 'TV Board'], ['/account', 'My Account']]
     : [['/tablet', 'Tablet'], ['/account', 'My Account']];
-  document.body.classList.remove('tv-mode');
+  document.body.classList.remove('tv-mode', 'report-mode');
   App.$('#root').innerHTML = `
     <header class="topbar">
       <a class="brand" href="${u.role === 'admin' ? '/admin' : '/tablet'}" data-link>
@@ -193,7 +193,7 @@ App.shell = function (active) {
 
 App.loginView = function () {
   App.clearTimers();
-  document.body.classList.remove('tv-mode');
+  document.body.classList.remove('tv-mode', 'report-mode');
   App.$('#root').innerHTML = `
     <div class="login-wrap">
       <form class="login-card" id="login-form" autocomplete="on">

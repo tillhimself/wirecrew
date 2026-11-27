@@ -115,18 +115,25 @@
         <div class="toolbar"><button type="button" class="btn ghost sm" data-export="rollups">⬇ EXPORT .csv</button><span class="grow"></span>
           <label class="small">Period <select id="r-days" style="width:auto"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="28">Last 4 weeks</option><option value="56">Last 8 weeks</option></select></label></div>
         <div id="r-body"></div>`, { onopen: 'reports-open' })}
+      ${moduleBox('weekly', 'WEEKLY REPORTS', `
+        <div class="weekly-gen">
+          <label class="field">Week<select id="wk-week"></select></label>
+          <div class="actions"><button type="button" class="btn primary" id="wk-generate">Generate &amp; save report</button></div>
+        </div>
+        <p class="small muted" style="margin:0 0 12px">Each report is a saved snapshot. Generating the same week again saves a new version; older versions are kept. Open a report to print it (black &amp; white, ink-saving).</p>
+        ${subBox('weekly-list', 'Saved weekly reports', '<div id="wk-list"></div>')}`)}
     `;
     // Dashboard layout (Phase 1, step 1.1): board on top, then two pairs side by side, then timers and rollups.
     const grid = document.createElement('div');
     grid.className = 'dash-grid';
-    [['board', true], ['workers'], ['crews'], ['fixtures'], ['jobs'], ['timers', true], ['reports', true]].forEach(([id, wide]) => {
+    [['board', true], ['workers'], ['crews'], ['fixtures'], ['jobs'], ['timers', true], ['reports', true], ['weekly', true]].forEach(([id, wide]) => {
       const m = $(`#mod-${id}`);
       if (wide) m.classList.add('span-2');
       grid.appendChild(m);
     });
     v.appendChild(grid);
     App.bindFolds(v);
-    bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports();
+    bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports(); bindWeekly();
     v.addEventListener('click', (e) => {
       const ex = e.target.closest('[data-export]');
       if (ex) return App.downloadCSV(ex.dataset.export);
@@ -816,6 +823,42 @@
           ${j.history.length ? `<details class="tl-history"><summary>History log (${j.history.length} most recent)</summary>${App.historyList ? App.historyList(j.history) : ''}</details>` : ''}
         </div>
       </div>`).join('') : '<p class="empty">No open jobs.</p>';
+  }
+
+  // =================== WEEKLY REPORTS ===================
+  let weekly = null;
+  function bindWeekly() {
+    $('#wk-generate').onclick = async () => {
+      const b = $('#wk-generate');
+      try {
+        b.disabled = true;
+        const r = await api('POST', '/api/reports/weekly', { week_start: $('#wk-week').value });
+        toast(`Weekly report saved (${weekLabel(r.week_start, r.week_end)})`);
+        await loadWeekly();
+        window.open(`/report?id=${r.id}`, '_blank', 'noopener');
+      } catch (err) { fail(err); } finally { b.disabled = false; }
+    };
+    loadWeekly();
+  }
+  const weekLabel = (a, b) => {
+    const f = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `${f(a)} – ${f(b)}, ${b.slice(0, 4)}`;
+  };
+  const addDaysStr = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  async function loadWeekly() {
+    try { weekly = await api('GET', '/api/reports/weekly'); } catch (err) { return fail(err); }
+    const sel = $('#wk-week'), keep = sel.value;
+    const weeks = [...Array(16)].map((_, i) => addDaysStr(weekly.this_week, -7 * i));
+    sel.innerHTML = weeks.map((w, i) => `<option value="${w}">${weekLabel(w, addDaysStr(w, 6))}${i === 0 ? ' (this week, so far)' : i === 1 ? ' (last week)' : ''}</option>`).join('');
+    sel.value = keep && weeks.includes(keep) ? keep : weekly.last_week;
+    $('#count-weekly').textContent = weekly.reports.length;
+    $('#subtitle-weekly-list').textContent = `Saved weekly reports (${weekly.reports.length})`;
+    $('#wk-list').innerHTML = weekly.reports.length ? `<div class="table-scroll"><table class="list"><thead><tr><th>Week</th><th>Generated</th><th>By</th><th>Timer time</th><th>Items made</th><th>Jobs finished</th><th></th></tr></thead><tbody>
+      ${weekly.reports.map(r => `<tr><td><b>${esc(weekLabel(r.week_start, r.week_end))}</b></td><td>${fmtDate(r.created_at)}</td><td>${esc(r.created_by_name || '-')}</td>
+        <td>${fmtMin(r.timer_minutes)}</td><td>${r.items_made ?? '-'}</td><td>${r.jobs_completed ?? '-'}</td>
+        <td class="row-actions"><div class="row-acts"><a class="btn sm ghost" href="/report?id=${r.id}" target="_blank" rel="noopener">Open</a>
+          <a class="btn sm" href="/report?id=${r.id}&print=1" target="_blank" rel="noopener">🖨 Print</a></div></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">No weekly reports yet. Pick a week and press Generate.</p>';
   }
 
   // =================== TIMERS ===================

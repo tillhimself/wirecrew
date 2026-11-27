@@ -498,6 +498,29 @@ test('fixtures: reset time-per-item history, admin value overrides history', asy
   assert.equal((await S.L.post('/api/fixtures/history/reset', {})).status, 403);
 });
 
+test('weekly report: generate, saved in the database, listed, readable', async () => {
+  const list0 = ok(await A.get('/api/reports/weekly'));
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(list0.this_week));
+  const r = ok(await A.post('/api/reports/weekly', { week_start: list0.this_week }));
+  assert.equal(r.week_start, list0.this_week);
+  assert.equal(r.days.length, 7);
+  assert.ok(r.summary.timer_minutes > 0, 'timer time this week');
+  assert.ok(r.summary.items_made > 0);
+  assert.ok(r.jobs.length > 0 && r.people.length > 0 && r.fixtures.length > 0 && r.crews.length > 0);
+  assert.ok(r.resets.length >= 1, 'timer resets listed');
+  const again = ok(await A.post('/api/reports/weekly', {})); // defaults to this week, saved as a new version
+  assert.notEqual(again.id, r.id);
+  const list = ok(await A.get('/api/reports/weekly'));
+  assert.equal(list.reports.length, 2);
+  const got = ok(await A.get(`/api/reports/weekly/${r.id}`));
+  assert.equal(got.summary.items_made, r.summary.items_made);
+  assert.ok(got.created_by_name);
+  assert.equal((await A.post('/api/reports/weekly', { week_start: '2999-01-04' })).status, 400);
+  assert.equal((await S.L.get('/api/reports/weekly')).status, 403);
+  const empty = ok(await A.post('/api/reports/weekly', { week_start: '2020-01-06' }));
+  assert.equal(empty.summary.timer_minutes, 0);
+});
+
 test('login throttling', async () => {
   const c = new Client();
   for (let i = 0; i < 8; i++) await c.post('/api/login', { username: 'ghost', password: 'x' });
