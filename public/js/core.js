@@ -226,10 +226,10 @@ App.accountView = function () {
       <div class="mod-body">
         <p>Signed in as <b>${App.esc(App.user.name)}</b> (${App.roleLabel(App.user.role)}). Your username is <b class="mono">${App.esc(App.user.username)}</b>.</p>
         <form id="acct" class="grid" style="grid-template-columns:1fr">
-          <label class="field">New username <span class="hint">Leave empty to keep the current one</span><input type="text" name="new_username" autocomplete="username" autocapitalize="none"></label>
-          <label class="field">New password <span class="hint">At least 6 characters. Leave empty to keep the current one</span><input type="password" name="new_password" autocomplete="new-password"></label>
+          <label class="field">New username<input type="text" placeholder="Leave empty to keep the current one" name="new_username" autocomplete="username" autocapitalize="none"></label>
+          <label class="field">New password<input type="password" placeholder="At least 6 characters. Empty = keep current" name="new_password" autocomplete="new-password"></label>
           <label class="field">Repeat new password<input type="password" name="repeat" autocomplete="new-password"></label>
-          <label class="field">Current password <span class="hint">Required to save changes</span><input type="password" name="current_password" autocomplete="current-password" required></label>
+          <label class="field">Current password<input type="password" placeholder="Required to save changes" name="current_password" autocomplete="current-password" required></label>
           <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn clear" type="reset">CLEAR</button></div>
         </form>
       </div>

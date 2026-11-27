@@ -45,9 +45,9 @@
         <form id="c-form" class="grid" autocomplete="off">
           <label class="field">Crew name<input type="text" name="name" maxlength="100" required placeholder="e.g. Crew A"></label>
           <label class="field">Crew leader<select name="leader_id" id="c-leader"></select></label>
-          <div class="field wide"><b style="font-size:13px;color:var(--head)">Crew members</b>
-            <span class="hint muted small">Each person belongs to one crew at a time. Picking someone from another crew moves them here.</span>
-            <div id="c-members" class="chips" style="margin-top:6px"></div></div>
+          <div class="field wide"><span>Crew members</span>
+            <div class="chip-field"><span class="chip-hint">Each person belongs to one crew at a time. Picking someone from another crew moves them here.</span>
+            <div id="c-members" class="chips"></div></div></div>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="c-submit">+ Save crew</button>
           <button class="btn ghost" type="button" id="c-cancel" hidden>Cancel edit</button></div>
         </form>
@@ -57,8 +57,8 @@
       `)}
       ${moduleBox('fixtures', 'FIXTURE LIBRARY', `
         <form id="f-form" class="grid" autocomplete="off">
-          <div class="field">Fixture name <span class="hint">Pick a saved name or type a new one</span>
-            <div class="combo" id="f-name-combo"><input type="text" name="name" maxlength="120" required placeholder="Select or type…" role="combobox" aria-autocomplete="list" aria-expanded="false">
+          <div class="field">Fixture name
+            <div class="combo" id="f-name-combo"><input type="text" name="name" maxlength="120" required placeholder="Pick a saved name or type a new one" role="combobox" aria-autocomplete="list" aria-expanded="false">
               <button type="button" class="combo-btn" id="f-name-btn" tabindex="-1" aria-label="Show saved fixture names">▾</button>
               <div class="combo-panel" id="f-name-panel" role="listbox" hidden></div></div></div>
           <label class="field">Length / Diameter / Size<input type="text" name="size" maxlength="60" placeholder="e.g. 4ft, 24in Ø"></label>
@@ -66,26 +66,27 @@
           <label class="field">Mounting type<select name="mounting_type"><option value="">Select…</option>${App.MOUNTING.map(m => `<option>${m}</option>`).join('')}</select></label>
           <div class="field">Lens<select name="lens" id="f-lens"></select>
             <input type="text" id="f-lens-new" maxlength="40" placeholder="New lens name, e.g. WALLWASH" hidden style="margin-top:6px"></div>
-          <label class="field">Time per item <span class="hint">Minutes. Overrides history; leave empty to use history</span><input type="number" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
+          <label class="field">Time per item<input type="number" placeholder="Optional, minutes (empty = use history)" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="f-submit">+ Save fixture</button>
           <button class="btn ghost" type="button" id="f-cancel" hidden>Cancel edit</button></div>
         </form>
-        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures"><label class="toggle-inline"><input type="checkbox" id="f-show-archived"> Show archived <span id="f-archived-count"></span></label>
-          <button type="button" class="btn sm ghost reset" id="f-reset-all" title="Start time-per-item history again for every saved fixture">↺ Reset all history</button>`)}
+        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures">
+          <span class="tool-group"><button type="button" class="btn sm ghost reset" id="f-reset-all" title="Start time-per-item history again for every saved fixture">↺ Reset all history</button>
+          <label class="toggle-inline"><input type="checkbox" id="f-show-archived"> Show archived <span id="f-archived-count"></span></label></span>`)}
         ${subBox('fixtures-list', 'Saved fixtures', '<div id="f-list"></div>')}
       `)}
       ${moduleBox('jobs', 'CREATE NEW JOB', `
         <form id="j-form" class="grid" autocomplete="off">
-          <label class="field">Name of the job<input type="text" name="name" maxlength="150" required></label>
-          <label class="field">SO# <span class="hint">Sales Order number</span><input type="text" name="so_number" maxlength="60"></label>
-          <label class="field wide">Description<textarea name="description" maxlength="4000"></textarea></label>
-          <div class="field wide"><span>Pick fixtures <span class="hint">Pick one or more from the Fixture Library</span></span>
-            <div class="multi" id="j-multi"><button type="button" class="multi-btn" id="j-multi-btn"><span id="j-multi-label">Select fixtures…</span><span>▾</span></button>
+          <label class="field">Name of the job<input type="text" name="name" maxlength="150" required placeholder="e.g. Lobby lights"></label>
+          <label class="field">SO#<input type="text" name="so_number" maxlength="60" placeholder="Sales Order number"></label>
+          <label class="field wide">Description<textarea name="description" maxlength="4000" placeholder="Optional details for the crew"></textarea></label>
+          <div class="field wide"><span>Pick fixtures</span>
+            <div class="multi" id="j-multi"><button type="button" class="multi-btn" id="j-multi-btn"><span id="j-multi-label">Pick one or more from the Fixture Library</span><span>▾</span></button>
               <div class="multi-panel" id="j-multi-panel" hidden><input type="search" id="j-fix-search" placeholder="Search fixtures" style="margin-bottom:6px"><div id="j-fix-options"></div></div></div>
             <div class="line-items" id="j-lines"></div></div>
-          <label class="field">Pick a worker <span class="hint">People who are not in a crew right now</span><select name="worker_id" id="j-worker"></select></label>
+          <label class="field">Pick a worker<select name="worker_id" id="j-worker"></select></label>
           <label class="field">Pick a crew<select name="crew_id" id="j-crew"></select></label>
-          <label class="field">Time planned for the job <span class="hint" id="j-plan-hint">Optional, minutes</span><input type="number" name="planned_minutes" min="0" step="1" inputmode="numeric"></label>
+          <label class="field">Time planned for the job<input type="number" id="j-plan" placeholder="Optional, minutes" name="planned_minutes" min="0" step="1" inputmode="numeric"></label>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="j-submit">+ Save job</button>
           <button class="btn ghost" type="button" id="j-cancel" hidden>Cancel edit</button></div>
         </form>
@@ -235,7 +236,7 @@
     App.modal(`<h3>Login details: ${esc(w.name)}</h3>
       <form id="cred-form" class="grid" style="grid-template-columns:1fr">
         <label class="field">Username<input type="text" name="username" value="${esc(w.username)}" autocapitalize="none"></label>
-        <label class="field">New password <span class="hint">Leave empty to keep the current one, or generate a random one</span><input type="text" name="password" autocomplete="off"></label>
+        <label class="field">New password<input type="text" name="password" autocomplete="off" placeholder="Empty = keep current, or generate a random one"></label>
         <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-gen>Generate random password</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
       </form>`, (m, close) => {
       const f = $('#cred-form', m);
@@ -571,7 +572,7 @@
     const workers = [...D.assignable];
     const editing = editingJob && D.jobs.find(j => j.id === editingJob);
     if (editing && editing.worker_id && !workers.some(w => w.id === editing.worker_id)) workers.unshift({ id: editing.worker_id, name: editing.worker_name, role: '', current: true });
-    $('#j-worker').innerHTML = `<option value="">No individual worker</option>` + workers.map(w => `<option value="${w.id}">${esc(w.name)}${w.role ? ` (${roleLabel(w.role)})` : ' (current)'}</option>`).join('');
+    $('#j-worker').innerHTML = `<option value="">People who are not in a crew right now…</option>` + workers.map(w => `<option value="${w.id}">${esc(w.name)}${w.role ? ` (${roleLabel(w.role)})` : ' (current)'}</option>`).join('');
     const crews = D.crews.filter(c => !c.archived || (editing && editing.crew_id === c.id));
     $('#j-crew').innerHTML = `<option value="">No crew</option>` + crews.map(c => `<option value="${c.id}">${esc(c.name)}${c.leader_name ? ` (lead: ${esc(c.leader_name)})` : ''}</option>`).join('');
     if ([...$('#j-worker').options].some(o => o.value === keepW)) $('#j-worker').value = keepW;
@@ -587,7 +588,7 @@
     $('#j-fix-options').innerHTML = list.length ? list.map(f => `<label><input type="checkbox" value="${f.id}" ${picked.has(f.id) ? 'checked' : ''}>
       <span>${esc(fixLabel(f))} <span class="small muted">${[f.ind ? 'IND' : f.run ? 'RUN' : '', f.mounting_type, f.lens, f.archived ? 'archived' : ''].filter(Boolean).join(' · ')}</span></span></label>`).join('')
       : `<p class="empty">${D.fixtures.length ? 'No match.' : 'The Fixture Library is empty. Add fixtures first.'}</p>`;
-    $('#j-multi-label').textContent = jobLines.length ? `${jobLines.length} fixture${jobLines.length > 1 ? 's' : ''} picked` : 'Select fixtures…';
+    $('#j-multi-label').textContent = jobLines.length ? `${jobLines.length} fixture${jobLines.length > 1 ? 's' : ''} picked` : 'Pick one or more from the Fixture Library';
   }
   function perItemEstimate(fx) { return fx ? (fx.time_per_item ?? (fx.history ? fx.history.avg_minutes : null)) : null; }
   function renderLines() {
@@ -612,7 +613,7 @@
       if (per == null) { known = false; continue; }
       total += per * (Number(l.qty) || 0);
     }
-    $('#j-plan-hint').textContent = jobLines.length && known ? `Optional, minutes. Estimate from fixtures: ${fmtMin(total)}` : 'Optional, minutes';
+    $('#j-plan').placeholder = jobLines.length && known ? `Optional, minutes · estimate from fixtures: ${fmtMin(total)}` : 'Optional, minutes';
   }
   function renderJobs() {
     const q = $('#j-search').value.trim().toLowerCase();

@@ -301,8 +301,8 @@
       <form id="stop-form">
         <div class="qty-pad"><button type="button" data-d="-1">−</button><input type="number" name="qty" min="0" step="1" value="${left ? 1 : 0}" inputmode="numeric" required><button type="button" data-d="1">+</button></div>
         <p class="small muted" style="text-align:center;margin:0">${left} still to make on this line</p>
-        <label class="field" style="margin-top:12px">Notes <span class="hint">Optional</span><textarea name="notes" maxlength="2000"></textarea></label>
-        <label class="field" style="margin-top:12px">Photo <span class="hint">Optional proof of work</span><input type="file" name="photo" accept="image/*" capture="environment"></label>
+        <label class="field" style="margin-top:12px">Notes<textarea name="notes" maxlength="2000" placeholder="Optional"></textarea></label>
+        <label class="field" style="margin-top:12px">Photo (optional proof of work)<input type="file" name="photo" accept="image/*" capture="environment"></label>
         <div class="actions"><button class="btn primary" type="submit" style="flex:1;justify-content:center;min-height:56px;font-size:18px">Save and stop</button><button class="btn ghost" type="button" data-close>Keep running</button></div>
       </form>`, (m, close) => {
       const f = $('#stop-form', m);

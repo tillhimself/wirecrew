@@ -119,7 +119,7 @@ const expect = (cond, msg) => { if (!cond) throw new Error('ASSERT: ' + msg); };
   await page.click('#j-form [name=name]'); // close panel
   await page.fill('#j-lines tr:has-text("Linear Pendant") [data-f=qty]', '10');
   await page.fill('#j-lines tr:has-text("Wall Sconce") [data-f=qty]', '5');
-  expect((await page.textContent('#j-plan-hint')).includes('2h 40m'), 'plan estimate 10*12+5*8=160');
+  expect((await page.getAttribute('#j-plan', 'placeholder')).includes('2h 40m'), 'plan estimate 10*12+5*8=160');
   const workerOpts = await page.$$eval('#j-worker option', os => os.map(o => o.textContent));
   expect(workerOpts.some(o => o.includes('Sam Solo')) && !workerOpts.some(o => o.includes('Tom Hill')), 'only crewless workers offered');
   await page.selectOption('#j-crew', { label: 'Crew A (lead: Maria Lopez)' });
