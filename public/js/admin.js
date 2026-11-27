@@ -87,7 +87,7 @@
         ${csvTools('jobs', `<select id="j-filter" style="width:auto"><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="done">Done</option></select><input type="search" class="search" id="j-search" placeholder="Search jobs, SO#">`)}
         ${subBox('jobs-list', 'Job history', '<div id="j-list"></div>')}
       `)}
-      ${moduleBox('board', 'LIVE TEAM REBALANCING BOARD', `
+      ${moduleBox('board', 'LIVE TEAM REBALANCING &amp; JOB PROGRESS BOARD', `
         <div class="toolbar"><span class="muted small">Drag a name onto another crew or back to the Worker Pool. On a tablet, use the small menu on each name. Time already logged stays with the old crew; new time counts for the new crew from the moment of the move.</span><span class="grow"></span>
           <input type="search" class="search" id="b-search" placeholder="Highlight a person"></div>
         <div id="board" class="board"></div>
@@ -103,6 +103,15 @@
           <label class="small">Period <select id="r-days" style="width:auto"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="28">Last 4 weeks</option><option value="56">Last 8 weeks</option></select></label></div>
         <div id="r-body"></div>`, { onopen: 'reports-open' })}
     `;
+    // Dashboard layout (Phase 1, step 1.1): board on top, then two pairs side by side, then timers and rollups.
+    const grid = document.createElement('div');
+    grid.className = 'dash-grid';
+    [['board', true], ['workers'], ['crews'], ['fixtures'], ['jobs'], ['timers', true], ['reports', true]].forEach(([id, wide]) => {
+      const m = $(`#mod-${id}`);
+      if (wide) m.classList.add('span-2');
+      grid.appendChild(m);
+    });
+    v.appendChild(grid);
     App.bindFolds(v);
     bindWorkers(); bindCrews(); bindFixtures(); bindJobs(); bindBoard(); bindTimers(); bindReports();
     v.addEventListener('click', (e) => {

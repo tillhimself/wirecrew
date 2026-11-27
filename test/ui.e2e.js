@@ -35,7 +35,7 @@ const expect = (cond, msg) => { if (!cond) throw new Error('ASSERT: ' + msg); };
   expect(page.url().endsWith('/admin'), 'admin lands on dashboard');
   const text = await page.textContent('body');
   expect(!/\bWC\b/.test(text), 'no WC abbreviation');
-  for (const t of ['MASTER WORKER POOL', 'CREATE NEW CREW', 'FIXTURE LIBRARY', 'CREATE NEW JOB', 'LIVE TEAM REBALANCING BOARD']) expect(text.includes(t), `module ${t}`);
+  for (const t of ['MASTER WORKER POOL', 'CREATE NEW CREW', 'FIXTURE LIBRARY', 'CREATE NEW JOB', 'LIVE TEAM REBALANCING & JOB PROGRESS BOARD', 'RUNNING & COMPLETED TIMERS', 'TIME PER ITEM & ROLLUPS']) expect(text.includes(t), `module ${t}`);
   const clears = await page.$$eval('[data-clear]', els => els.map(e => e.dataset.clear));
   expect(clears.length >= 5, 'CLEAR in every module');
 

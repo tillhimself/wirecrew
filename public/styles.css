@@ -67,6 +67,12 @@ main { max-width: 1400px; margin: 0 auto; padding: 20px; }
 .login-card .by { text-align: center; color: var(--muted); margin: 2px 0 6px; }
 .login-card .tag { text-align: center; color: var(--orange-dark); font-weight: 600; margin: 0 0 22px; }
 
+/* ---------- dashboard grid ---------- */
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.dash-grid > .module { margin-bottom: 0; min-width: 0; }
+.dash-grid > .span-2 { grid-column: 1 / -1; }
+@media (max-width: 1000px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- modules ---------- */
 .module { background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 18px; overflow: hidden; border: 1px solid var(--teal-100); }
 .module > .mod-head {
