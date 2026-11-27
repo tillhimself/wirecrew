@@ -390,3 +390,34 @@ td.row-actions { width: 1%; }
 .crew-sum .sum-logged { color: var(--orange); }
 .crew-sum .sum-more { color: var(--teal-200); font-size: 11px; font-weight: 600; }
 .crew-sum .muted { color: var(--teal-200); }
+
+/* ---- Tablet: per-fixture timers, job notes, fixture comments ---- */
+.job-hero { margin-top: 14px; padding: 14px 16px; border-radius: 12px; background: linear-gradient(135deg, var(--teal-900, #063534), var(--teal-700)); color: #e6f4f3; }
+.job-hero .job-so { font-size: 30px; font-weight: 900; color: var(--orange); letter-spacing: .02em; line-height: 1.1; }
+.job-hero .job-nm { font-size: 19px; font-weight: 800; margin: 2px 0 4px; }
+.job-hero .muted { color: var(--teal-200); }
+.job-notes { margin-top: 14px; }
+.job-notes textarea, .fx-comment textarea { width: 100%; box-sizing: border-box; font-size: 16px; resize: vertical; }
+.fx-title { margin: 0 0 12px; color: var(--teal-800); display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.fx-card { border: 2px solid var(--teal-200); border-radius: 14px; padding: 14px; background: #fff; display: flex; flex-direction: column; gap: 10px; transition: border-color .2s, box-shadow .2s; }
+.fx-card.running { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(242, 129, 29, .18), 0 8px 18px -8px rgba(198, 98, 16, .45); }
+.fx-card.is-done { background: var(--teal-50); }
+.fx-card.is-done .nm { text-decoration: line-through; color: var(--muted); }
+.fx-top { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
+.fx-name .nm { font-weight: 800; font-size: 18px; color: var(--teal-900, #063534); }
+.fx-qty { font-size: 26px; font-weight: 900; color: var(--teal-800); white-space: nowrap; }
+.fx-qty span { font-size: 16px; color: var(--muted); font-weight: 700; }
+.fx-timer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fx-clock { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--teal-800); line-height: 1; flex: 1; min-width: 170px; }
+.fx-card.running .fx-clock { color: var(--orange-dark); }
+.fx-btns { display: flex; gap: 8px; }
+.mid { font-size: 17px; font-weight: 900; letter-spacing: .08em; border: none; border-radius: 12px; min-height: 58px; min-width: 96px; color: #fff; cursor: pointer; box-shadow: 0 4px 0 rgba(0,0,0,.15); }
+.mid:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.15); }
+.mid:disabled { opacity: .3; cursor: not-allowed; }
+.mid.start { background: var(--orange); }
+.mid.stop { background: var(--teal-700); }
+.fx-comment { display: flex; gap: 8px; align-items: flex-end; }
+.fx-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.tl-note { margin: 6px 0 10px; padding: 8px 10px; border-left: 4px solid var(--orange); background: #fff7ef; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
+.tl-comment { margin-top: 4px; font-size: 12px; color: var(--teal-800); white-space: pre-wrap; }

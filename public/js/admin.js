@@ -792,11 +792,13 @@
         </div>
         <div class="sub-body tl-body">
           <div class="tl-meta small muted">Created ${fmtDate(j.created_at)} · first timer ${fmtDate(j.first_start)} · last activity ${fmtDate(j.last_activity)} · ${j.runs} timer run${j.runs === 1 ? '' : 's'} · <span class="badge ${j.status}">${statusLabel(j.status)}</span></div>
+          ${j.notes ? `<div class="tl-note"><b>Job notes</b>${j.notes_by_name ? ` <span class="small muted">by ${esc(j.notes_by_name)}</span>` : ''}<div>${esc(j.notes)}</div></div>` : ''}
           ${j.items.map(i => {
             const scale = Math.max(1, i.planned_minutes || 0, i.logged_minutes);
             return `<div class="tl-item"><div class="tl-item-name">${esc(i.label)}${i.type ? ` <span class="small muted">${i.type}</span>` : ''}${i.running ? ' <span class="live-tag">● running</span>' : ''}${i.done ? ' <span class="badge done">Done</span>' : ''}</div>
               ${track(i.planned_minutes, i.logged_minutes, scale)}
-              <div class="tl-nums small"><span>${i.qty_done}/${i.qty} made</span><span>${fmtMin(i.logged_minutes)} / ${fmtMin(i.planned_minutes)}</span><span>${i.minutes_per_item != null ? `${i.minutes_per_item} min/item` : ''}</span></div></div>`;
+              <div class="tl-nums small"><span>${i.qty_done}/${i.qty} made</span><span>${fmtMin(i.logged_minutes)} / ${fmtMin(i.planned_minutes)}</span><span>${i.minutes_per_item != null ? `${i.minutes_per_item} min/item` : ''}</span></div>
+              ${i.comment ? `<div class="tl-comment">💬 ${esc(i.comment)}${i.comment_by_name ? ` <span class="small muted">· ${esc(i.comment_by_name)}</span>` : ''}</div>` : ''}</div>`;
           }).join('')}
         </div>
       </div>`).join('') : '<p class="empty">No open jobs.</p>';

@@ -81,6 +81,7 @@
     v.innerHTML = `<div class="tablet" id="tablet"><p class="muted">Loading…</p></div>`;
     $('#tablet').addEventListener('change', onChange);
     $('#tablet').addEventListener('click', onClick);
+    $('#tablet').addEventListener('input', onInput);
     refresh();
     App.every(1000, tick);
     App.every(15000, () => { if (!document.hidden) refresh(); });
@@ -89,27 +90,56 @@
   window.addEventListener('offline', () => setOffline(true));
 
   function currentJob() { return T && T.jobs.find(j => j.id === sel.job); }
-  function currentItem() { const j = currentJob(); return j && j.items.find(i => i.id === sel.item); }
+  const drafts = {}; // unsaved notes/comments survive re-renders: 'job:<id>' / 'item:<id>' -> text
+  const typing = () => document.activeElement && document.activeElement.closest && document.activeElement.closest('#tablet textarea');
+  const stamp = (by, at) => by && at ? `Saved by ${esc(by)} · ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : '';
 
   function render() {
     const root = $('#tablet');
     if (!root) return;
+    if (typing()) { renderPending = true; return; } // never wipe a note while someone types
+    renderPending = false;
     if (!T) { root.innerHTML = '<p class="empty">No data yet. Waiting for the connection…</p>'; return; }
     const runs = effectiveRuns();
-    // If something is running, focus it.
-    const runningItemIds = [...runs.keys()];
-    if (runningItemIds.length && !runs.has(sel.item)) {
-      const jobOf = T.jobs.find(j => j.items.some(i => runs.has(i.id)));
-      if (jobOf && (!sel.job || App.user.role !== 'admin')) { sel.job = jobOf.id; sel.item = jobOf.items.find(i => runs.has(i.id)).id; }
-    }
-    if (!currentJob()) { sel.job = T.jobs[0]?.id; sel.item = null; }
-    const job = currentJob();
-    if (job && !currentItem()) sel.item = (job.items.find(i => !i.done) || job.items[0])?.id;
+    const runningJobIds = new Set(T.jobs.filter(j => j.items.some(i => runs.has(i.id))).map(j => j.id));
+    // If something is running, focus that job (admins may browse freely).
+    if (runningJobIds.size && !runningJobIds.has(sel.job) && (!sel.job || App.user.role !== 'admin')) sel.job = [...runningJobIds][0];
+    if (!currentJob()) sel.job = T.jobs[0]?.id;
     saveSel();
-    const item = currentItem();
-    const run = item && runs.get(item.id);
-    const ownerBusy = App.user.role !== 'admin' && runningItemIds.length > 0 && !run;
+    const job = currentJob();
+    const jobRunning = job && job.items.some(i => runs.has(i.id));
+    const otherBusy = App.user.role !== 'admin' && [...runningJobIds].some(id => id !== sel.job);
     const who = App.user.role === 'leader' ? (T.crew ? (/^crew\b/i.test(T.crew.name) ? esc(T.crew.name) : `Crew ${esc(T.crew.name)}`) : 'No crew yet') : App.user.role === 'admin' ? 'All jobs (admin)' : 'My jobs';
+    const nRunning = job ? job.items.filter(i => runs.has(i.id)).length : 0;
+    const jobNote = job ? (drafts[`job:${job.id}`] ?? job.notes ?? '') : '';
+
+    const fxCard = (i) => {
+      const run = runs.get(i.id);
+      const done = Math.min(i.qty_done, i.qty);
+      const note = drafts[`item:${i.id}`] ?? i.comment ?? '';
+      return `<div class="fx-card ${run ? 'running' : ''} ${i.done ? 'is-done' : ''}" data-item="${i.id}">
+        <div class="fx-top">
+          <div class="fx-name"><div class="nm">${esc(fixLabel(i))}</div>
+            <div class="small muted">${[i.type, i.mounting_type, i.lens].filter(Boolean).join(' · ')}${i.planned_minutes != null ? ` · planned ${fmtMin(i.planned_minutes)}` : ''} · logged ${fmtMin(i.logged_minutes)}${i.minutes_per_item ? ` · ${i.minutes_per_item} min/item` : ''}</div></div>
+          <div class="fx-qty">${done}<span>/${i.qty}</span></div>
+        </div>
+        <div class="progress"><span style="width:${Math.min(100, (i.qty_done / i.qty) * 100)}%"></span></div>
+        <div class="fx-timer">
+          <div class="fx-clock" ${run ? `data-start="${run.started_at}"` : ''}>${run ? fmtClock(Date.now() - run.started_at) : '00:00:00'}</div>
+          <div class="fx-btns">
+            <button class="mid start" data-start-item="${i.id}" ${run || i.done || otherBusy ? 'disabled' : ''}>START</button>
+            <button class="mid stop" data-stop-item="${i.id}" ${run ? '' : 'disabled'}>STOP</button>
+          </div>
+        </div>
+        ${run && run.pending ? '<p class="small muted" style="margin:4px 0 0">Saved on tablet, will sync.</p>' : ''}
+        <div class="fx-comment">
+          <textarea data-comment="${i.id}" rows="2" maxlength="2000" placeholder="Comment for this fixture…">${esc(note)}</textarea>
+          <button class="btn sm" data-save-comment="${i.id}" ${note === (i.comment || '') ? 'disabled' : ''}>Save</button>
+        </div>
+        <div class="fx-foot"><span class="small muted">${stamp(i.comment_by_name, i.comment_at)}</span>
+          <button class="btn sm ghost" data-item-done="${i.id}" data-v="${i.done ? 0 : 1}" ${run ? 'disabled' : ''}>${i.done ? 'Reopen fixture' : '✓ Fixture done'}</button></div>
+      </div>`;
+    };
 
     root.innerHTML = `
       <div class="tab-head"><h2>${who}</h2>
@@ -118,76 +148,95 @@
       ${App.user.role === 'leader' && !T.crew ? '<div class="tab-panel"><p class="empty">You are not in a crew yet. Ask your admin to add you to one.</p></div>' : ''}
       ${!T.jobs.length ? `<div class="tab-panel"><p class="empty">No open jobs are assigned to ${App.user.role === 'leader' ? 'your crew' : 'you'} right now.</p></div>` : `
       <div class="tab-panel">
-        <div class="grid" style="grid-template-columns:1fr 1fr">
-          <label class="field">Job<select id="t-job" ${run ? 'disabled' : ''}>${T.jobs.map(j => `<option value="${j.id}" ${j.id === sel.job ? 'selected' : ''}>${esc(j.name)}${j.so_number ? ` · SO# ${esc(j.so_number)}` : ''}${App.user.role === 'admin' && j.crew_name ? ` · ${esc(j.crew_name)}` : ''}</option>`).join('')}</select></label>
-          <label class="field">Item<select id="t-item" ${run ? 'disabled' : ''}>${job.items.map(i => `<option value="${i.id}" ${i.id === sel.item ? 'selected' : ''}>${esc(fixLabel(i))} · ${Math.min(i.qty_done, i.qty)}/${i.qty}${i.done ? ' ✓' : ''}</option>`).join('')}</select></label>
+        <label class="field">Job<select id="t-job">${T.jobs.map(j => `<option value="${j.id}" ${j.id === sel.job ? 'selected' : ''}>${j.so_number ? `SO# ${esc(j.so_number)} · ` : ''}${esc(j.name)}${App.user.role === 'admin' && j.crew_name ? ` · ${esc(j.crew_name)}` : ''}${runningJobIds.has(j.id) ? ' ● running' : ''}</option>`).join('')}</select></label>
+        <div class="job-hero">
+          ${job.so_number ? `<div class="job-so">SO# ${esc(job.so_number)}</div>` : ''}
+          <div class="job-nm">${esc(job.name)} <span class="badge ${job.status}">${statusLabel(job.status)}</span>${nRunning ? ` <span class="badge in_progress">● ${nRunning} running</span>` : ''}</div>
+          <div class="small muted">Planned ${fmtMin(job.planned_minutes)} · logged ${fmtMin(job.logged_minutes)} · left ${fmtMin(job.remaining_minutes)} · ${job.done_qty}/${job.total_qty} items</div>
+          ${job.description ? `<p class="muted" style="margin:8px 0 0">${esc(job.description)}</p>` : ''}
         </div>
-        ${job.description ? `<p class="muted" style="margin:10px 0 0">${esc(job.description)}</p>` : ''}
-        <div class="timer-face ${run ? 'running' : ''}">
-          <div class="clock" id="clock">${run ? fmtClock(Date.now() - run.started_at) : '00:00:00'}</div>
-          <div class="what">${item ? `${esc(fixLabel(item))} · ${Math.min(item.qty_done, item.qty)} of ${item.qty} done${item.minutes_per_item ? ` · ${item.minutes_per_item} min/item so far` : ''}` : ''}${run && run.pending ? ' · saved on tablet, will sync' : ''}</div>
+        <div class="job-notes">
+          <label class="field" for="t-job-notes">General job notes</label>
+          <textarea id="t-job-notes" data-job-notes="${job.id}" rows="3" maxlength="4000" placeholder="Notes for the whole job…">${esc(jobNote)}</textarea>
+          <div class="fx-foot"><span class="small muted">${stamp(job.notes_by_name, job.notes_at)}</span>
+            <button class="btn sm" data-save-notes="${job.id}" ${jobNote === (job.notes || '') ? 'disabled' : ''}>Save notes</button></div>
         </div>
-        <div class="big-btns">
-          <button class="big start" id="b-start" ${run || !item || item.done || ownerBusy ? 'disabled' : ''}>START</button>
-          <button class="big stop" id="b-stop" ${run ? '' : 'disabled'}>STOP</button>
-        </div>
-        ${ownerBusy ? '<p class="small muted" style="text-align:center">Another timer is running for you. Stop it first.</p>' : ''}
-        <div class="actions" style="justify-content:center">
-          ${item ? `<button class="btn ghost" data-item-done="${item.id}" data-v="${item.done ? 0 : 1}" ${run ? 'disabled' : ''}>${item.done ? 'Reopen item' : '✓ Mark item done'}</button>` : ''}
-          <button class="btn" data-job-done="${job.id}" ${run ? 'disabled' : ''}>✓ Mark job done</button>
-        </div>
+        ${otherBusy ? '<p class="small" style="color:var(--orange-dark);font-weight:700;margin:10px 0 0">A timer is running on another job. Stop it there before starting this one.</p>' : ''}
       </div>
       <div class="tab-panel">
-        <h3 style="margin:0 0 6px;color:var(--teal-800)">${esc(job.name)} <span class="badge ${job.status}">${statusLabel(job.status)}</span></h3>
-        <p class="small muted" style="margin:0 0 8px">Planned ${fmtMin(job.planned_minutes)} · logged ${fmtMin(job.logged_minutes)} · left ${fmtMin(job.remaining_minutes)}</p>
-        ${job.items.map(i => `<div class="item-row ${i.done ? 'is-done' : ''}"><div><div class="nm">${esc(fixLabel(i))}</div>
-            <div class="small muted">${[i.type, i.mounting_type].filter(Boolean).join(' · ')}${i.planned_minutes != null ? ` · planned ${fmtMin(i.planned_minutes)}` : ''} · logged ${fmtMin(i.logged_minutes)}</div>
-            <div class="progress" style="margin-top:4px"><span style="width:${Math.min(100, (i.qty_done / i.qty) * 100)}%"></span></div></div>
-          <div style="font-size:20px;font-weight:800">${Math.min(i.qty_done, i.qty)}/${i.qty}</div>
-          <div>${runs.has(i.id) ? '<span class="badge in_progress">● running</span>' : i.done ? '<span class="badge done">Done</span>' : ''}</div></div>`).join('')}
+        <h3 class="fx-title">Fixtures <span class="small muted" style="font-weight:400">Each fixture has its own timer. Run several at once.</span></h3>
+        <div class="fx-grid">${job.items.map(fxCard).join('')}</div>
+        <div class="actions" style="justify-content:center">
+          <button class="btn" data-job-done="${job.id}" ${jobRunning ? 'disabled title="Stop all fixture timers first"' : ''}>✓ Mark job done</button>
+        </div>
       </div>`}
       ${T.recent_done.length ? `<div class="tab-panel"><h3 style="margin:0 0 6px;color:var(--teal-800)">Recently finished</h3>${T.recent_done.map(j => `<div class="small">${esc(j.name)}${j.so_number ? ` · SO# ${esc(j.so_number)}` : ''} · ${fmtMin(j.logged_minutes)} · <button class="btn sm ghost" data-job-reopen="${j.id}">Reopen</button></div>`).join('')}</div>` : ''}`;
     setOffline(!navigator.onLine);
   }
+  let renderPending = false;
 
   function tick() {
-    const c = $('#clock');
-    if (!c || !T) return;
-    const item = currentItem();
-    const run = item && effectiveRuns().get(item.id);
-    if (run) c.textContent = fmtClock(Date.now() - run.started_at);
+    $$('#tablet [data-start]').forEach(c => { c.textContent = fmtClock(Date.now() - Number(c.dataset.start)); });
+    if (renderPending && !typing()) render();
   }
 
   function onChange(e) {
-    if (e.target.id === 't-job') { sel.job = Number(e.target.value); sel.item = null; render(); }
-    if (e.target.id === 't-item') { sel.item = Number(e.target.value); render(); }
+    if (e.target.id === 't-job') { sel.job = Number(e.target.value); render(); }
+  }
+  function onInput(e) {
+    const t = e.target;
+    if (t.dataset.comment) {
+      const it = currentJob()?.items.find(i => i.id === Number(t.dataset.comment));
+      drafts[`item:${t.dataset.comment}`] = t.value;
+      const b = $(`[data-save-comment="${t.dataset.comment}"]`); if (b) b.disabled = t.value === (it?.comment || '');
+    }
+    if (t.dataset.jobNotes) {
+      drafts[`job:${t.dataset.jobNotes}`] = t.value;
+      const b = $(`[data-save-notes="${t.dataset.jobNotes}"]`); if (b) b.disabled = t.value === (currentJob()?.notes || '');
+    }
   }
 
   async function onClick(e) {
-    if (e.target.id === 'b-start') return start();
-    if (e.target.id === 'b-stop') return stopDialog();
-    const id = e.target.dataset.itemDone;
-    if (id) {
-      try { await api('POST', `/api/tablet/items/${id}/done`, { done: e.target.dataset.v === '1' }); refresh(); } catch (err) { fail(err); }
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.startItem) return start(Number(d.startItem));
+    if (d.stopItem) return stopDialog(Number(d.stopItem));
+    if (d.saveComment) {
+      const key = `item:${d.saveComment}`;
+      const text = $(`[data-comment="${d.saveComment}"]`).value;
+      try { b.disabled = true; await api('POST', `/api/tablet/items/${d.saveComment}/comment`, { comment: text }); delete drafts[key]; toast('Comment saved'); refresh(); }
+      catch (err) { b.disabled = false; fail(err.network ? new Error('Offline: the comment stays on screen. Save it again when the connection is back.') : err); }
+      return;
     }
-    const jd = e.target.dataset.jobDone;
-    if (jd) {
+    if (d.saveNotes) {
+      const key = `job:${d.saveNotes}`;
+      const text = $('#t-job-notes').value;
+      try { b.disabled = true; await api('POST', `/api/tablet/jobs/${d.saveNotes}/notes`, { notes: text }); delete drafts[key]; toast('Job notes saved'); refresh(); }
+      catch (err) { b.disabled = false; fail(err.network ? new Error('Offline: the notes stay on screen. Save them again when the connection is back.') : err); }
+      return;
+    }
+    if (d.itemDone) {
+      try { await api('POST', `/api/tablet/items/${d.itemDone}/done`, { done: d.v === '1' }); refresh(); } catch (err) { fail(err); }
+      return;
+    }
+    if (d.jobDone) {
       const job = currentJob();
       const unfinished = job.items.filter(i => i.qty_done < i.qty).length;
-      if (!(await App.confirm(unfinished ? `${unfinished} item(s) are not at full quantity yet. Mark "${job.name}" done anyway?` : `Mark "${job.name}" done?`, 'Mark done'))) return;
-      try { await api('POST', `/api/tablet/jobs/${jd}/done`, { done: true }); toast('Job marked done'); sel.job = null; refresh(); } catch (err) { fail(err); }
+      if (!(await App.confirm(unfinished ? `${unfinished} fixture(s) are not at full quantity yet. Mark "${job.name}" done anyway?` : `Mark "${job.name}" done?`, 'Mark done'))) return;
+      try { await api('POST', `/api/tablet/jobs/${d.jobDone}/done`, { done: true }); toast('Job marked done'); sel.job = null; refresh(); } catch (err) { fail(err); }
+      return;
     }
-    const jr = e.target.dataset.jobReopen;
-    if (jr) { try { await api('POST', `/api/tablet/jobs/${jr}/done`, { done: false }); refresh(); } catch (err) { fail(err); } }
+    if (d.jobReopen) { try { await api('POST', `/api/tablet/jobs/${d.jobReopen}/done`, { done: false }); refresh(); } catch (err) { fail(err); } }
   }
 
-  async function start() {
-    const item = currentItem();
+  async function start(itemId) {
+    const item = currentJob()?.items.find(i => i.id === itemId);
     if (!item) return;
     const at = Date.now();
     try {
       await api('POST', '/api/tablet/start', { job_item_id: item.id, at });
-      toast('Timer started');
+      toast(`Timer started: ${fixLabel(item)}`);
       refresh();
     } catch (e) {
       if (!e.network) return fail(e);
@@ -199,8 +248,8 @@
     }
   }
 
-  function stopDialog() {
-    const item = currentItem();
+  function stopDialog(itemId) {
+    const item = currentJob()?.items.find(i => i.id === itemId);
     const run = item && effectiveRuns().get(item.id);
     if (!run) return;
     const stoppedAt = Date.now();

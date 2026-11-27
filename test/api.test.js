@@ -209,7 +209,7 @@ test('timer loop: start, one at a time, stop with qty, minutes per item', async 
   const { L } = S;
   const start = ok(await L.post('/api/tablet/start', { job_item_id: S.lobbyItems[0] }));
   assert.ok(start.run_id);
-  assert.equal((await L.post('/api/tablet/start', { job_item_id: S.lobbyItems[1] })).status, 409);
+  assert.equal((await L.post('/api/tablet/start', { job_item_id: S.lobbyItems[0] })).status, 409, 'same fixture cannot run twice');
   // backdate the run 30 minutes to get a measurable duration
   await DB().run('UPDATE runs SET started_at = started_at - 1800000 WHERE id=?', [start.run_id]);
   await DB().run('UPDATE run_participants SET joined_at = joined_at - 1800000 WHERE run_id=?', [start.run_id]);
@@ -415,6 +415,30 @@ test('history is never deleted: no DELETE routes except unused fixtures', async 
     assert.equal(r.status, 404);
   }
   assert.equal((await A.req('DELETE', `/api/fixtures/${S.f1}`, {})).status, 409, 'fixture used in jobs cannot be deleted');
+});
+
+test('tablet: fixtures of one job run at once, job notes, fixture comments', async () => {
+  const W = new Client(); await W.login(S.solo.username, S.solo.password);
+  const j = ok(await A.post('/api/jobs', { name: 'Parallel build', so_number: 'SO-2001', items: [{ fixture_id: S.f1, qty: 2 }, { fixture_id: S.f2, qty: 2 }], worker_id: S.solo.id }));
+  const other = ok(await A.post('/api/jobs', { name: 'Other build', items: [{ fixture_id: S.f1, qty: 1 }], worker_id: S.solo.id }));
+  const r1 = ok(await W.post('/api/tablet/start', { job_item_id: j.items[0].id }));
+  const r2 = ok(await W.post('/api/tablet/start', { job_item_id: j.items[1].id }));
+  assert.notEqual(r1.run_id, r2.run_id);
+  assert.equal((await W.post('/api/tablet/start', { job_item_id: other.items[0].id })).status, 409, 'other job blocked');
+  let job = ok(await W.get('/api/tablet')).jobs.find(x => x.id === j.id);
+  assert.ok(job.items.every(i => i.running_run), 'both fixtures running');
+  ok(await W.post('/api/tablet/stop', { run_id: r1.run_id, qty: 2 }));
+  job = ok(await W.get('/api/tablet')).jobs.find(x => x.id === j.id);
+  assert.ok(!job.items[0].running_run && job.items[1].running_run, 'stopping one leaves the other running');
+  ok(await W.post('/api/tablet/stop', { run_id: r2.run_id, qty: 1 }));
+  const n = ok(await W.post(`/api/tablet/jobs/${j.id}/notes`, { notes: 'Deliver to dock 3' }));
+  assert.equal(n.notes, 'Deliver to dock 3');
+  assert.ok(n.notes_by_name);
+  const c = ok(await W.post(`/api/tablet/items/${j.items[1].id}/comment`, { comment: 'Driver missing, waiting' }));
+  assert.equal(c.items[1].comment, 'Driver missing, waiting');
+  assert.equal((await S.L.post(`/api/tablet/jobs/${j.id}/notes`, { notes: 'x' })).status, 403);
+  assert.equal((await S.L.post(`/api/tablet/items/${j.items[0].id}/comment`, { comment: 'x' })).status, 403);
+  ok(await A.get('/api/jobs')).find(x => x.id === j.id).notes === 'Deliver to dock 3' || assert.fail('admin sees notes');
 });
 
 test('login throttling', async () => {

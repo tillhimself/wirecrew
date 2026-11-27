@@ -240,14 +240,14 @@ function createApp(opts = {}) {
     const t = now();
     const hist = await fixtureHistory(x);
     const jobs = await x.all(`
-      SELECT j.*, u.name worker_name, u.username worker_username, c.name crew_name
-      FROM jobs j LEFT JOIN users u ON u.id=j.worker_id LEFT JOIN crews c ON c.id=j.crew_id
+      SELECT j.*, u.name worker_name, u.username worker_username, c.name crew_name, nu.name notes_by_name
+      FROM jobs j LEFT JOIN users u ON u.id=j.worker_id LEFT JOIN crews c ON c.id=j.crew_id LEFT JOIN users nu ON nu.id=j.notes_by
       WHERE ${where} ORDER BY j.created_at DESC, j.id DESC`, params);
     if (!jobs.length) return [];
     const ids = jobs.map(j => j.id);
     const items = await x.all(`
-      SELECT ji.*, f.name fixture_name, f.size fixture_size, f.mounting_type, f.ind, f.run, f.time_per_item
-      FROM job_items ji JOIN fixtures f ON f.id=ji.fixture_id WHERE ji.job_id = ANY(?::int[]) ORDER BY ji.id`, [ids]);
+      SELECT ji.*, f.name fixture_name, f.size fixture_size, f.mounting_type, f.lens, f.ind, f.run, f.time_per_item, cu.name comment_by_name
+      FROM job_items ji JOIN fixtures f ON f.id=ji.fixture_id LEFT JOIN users cu ON cu.id=ji.comment_by WHERE ji.job_id = ANY(?::int[]) ORDER BY ji.id`, [ids]);
     const runs = await x.all('SELECT * FROM runs WHERE job_id = ANY(?::int[])', [ids]);
     const byItem = new Map();
     for (const r of runs) {
@@ -265,7 +265,8 @@ function createApp(opts = {}) {
       const running = rs.find(r => !r.ended_at) || null;
       byJob.get(it.job_id).items.push({
         id: it.id, fixture_id: it.fixture_id, fixture_name: it.fixture_name, fixture_size: it.fixture_size,
-        mounting_type: it.mounting_type, type: it.ind ? 'IND' : it.run ? 'RUN' : '',
+        mounting_type: it.mounting_type, lens: it.lens, type: it.ind ? 'IND' : it.run ? 'RUN' : '',
+        comment: it.comment, comment_by_name: it.comment_by_name || null, comment_at: it.comment_at,
         qty: it.qty, qty_done, done: !!it.done,
         planned_minutes: planned != null ? round2(planned) : null,
         planned_is_custom: it.planned_minutes != null,
@@ -423,10 +424,12 @@ function createApp(opts = {}) {
     else if (job.crew_id) ownerCrew = job.crew_id;
     else if (job.worker_id) ownerWorker = job.worker_id;
     else throw bad('Assign this job to a crew or a worker first');
+    if (await x.one('SELECT 1 FROM runs WHERE job_item_id=? AND ended_at IS NULL', [item.id])) throw new HttpError(409, 'This fixture\'s timer is already running');
+    // Several fixtures of the SAME job may run at once; a different job must be stopped first.
     const busy = ownerCrew
-      ? await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_crew_id=?', [ownerCrew])
-      : await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_worker_id=?', [ownerWorker]);
-    if (busy) throw new HttpError(409, `A timer is already running (${busy.name}). Stop it first.`);
+      ? await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_crew_id=? AND r.job_id<>?', [ownerCrew, job.id])
+      : await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_worker_id=? AND r.job_id<>?', [ownerWorker, job.id]);
+    if (busy) throw new HttpError(409, `A timer is running on another job (${busy.name}). Stop it first.`);
     const t = clampAt(at);
     const run = await x.one(`INSERT INTO runs(job_id,job_item_id,owner_crew_id,owner_worker_id,started_by,started_at)
                              VALUES (?,?,?,?,?,?) RETURNING id`, [job.id, item.id, ownerCrew, ownerWorker, user.id, t]);
@@ -583,7 +586,7 @@ function createApp(opts = {}) {
     return openJobs.map(j => {
       const sp = spans.find(v => v.job_id === j.id) || {};
       return {
-        id: j.id, name: j.name, so_number: j.so_number, status: j.status,
+        id: j.id, name: j.name, so_number: j.so_number, status: j.status, notes: j.notes, notes_by_name: j.notes_by_name, notes_at: j.notes_at,
         crew_id: j.crew_id, crew_name: j.crew_name, worker_id: j.worker_id, worker_name: j.worker_name,
         created_at: j.created_at, first_start: sp.first_start || null, last_activity: sp.last_activity || null, runs: sp.runs || 0,
         planned_minutes: j.planned_minutes, logged_minutes: j.logged_minutes, remaining_minutes: j.remaining_minutes,
@@ -592,7 +595,7 @@ function createApp(opts = {}) {
           id: i.id, label: `${i.fixture_name}${i.fixture_size ? ` (${i.fixture_size})` : ''}`, type: i.type,
           qty: i.qty, qty_done: Math.min(i.qty_done, i.qty), done: i.done,
           planned_minutes: i.planned_minutes, logged_minutes: i.logged_minutes, minutes_per_item: i.minutes_per_item,
-          running: !!i.running_run,
+          running: !!i.running_run, comment: i.comment, comment_by_name: i.comment_by_name,
         })),
       };
     });
@@ -1235,6 +1238,27 @@ function createApp(opts = {}) {
       if (done && await x.one('SELECT 1 FROM runs WHERE job_item_id=? AND ended_at IS NULL', [item.id])) throw bad('Stop the timer first');
       await x.run('UPDATE job_items SET done=? WHERE id=?', [done ? 1 : 0, item.id]);
       if (!done && job.status === 'done') await setJobStatus(x, job.id, 'in_progress');
+      return job.id;
+    });
+    return getJob(db, jobId);
+  }));
+  app.post('/api/tablet/jobs/:id/notes', auth, wrap(async (req) => {
+    const id = Number(req.params.id);
+    await tx(async (x) => {
+      const job = await x.one('SELECT * FROM jobs WHERE id=?', [id]);
+      if (!job) throw new HttpError(404, 'Job not found');
+      if (!(await canAccessJob(x, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
+      await x.run('UPDATE jobs SET notes=?, notes_by=?, notes_at=?, updated_at=? WHERE id=?', [str(req.body?.notes, 4000), req.user.id, now(), now(), id]);
+    });
+    return getJob(db, id);
+  }));
+  app.post('/api/tablet/items/:id/comment', auth, wrap(async (req) => {
+    const jobId = await tx(async (x) => {
+      const item = await x.one('SELECT * FROM job_items WHERE id=?', [Number(req.params.id)]);
+      if (!item) throw new HttpError(404, 'Item not found');
+      const job = await x.one('SELECT * FROM jobs WHERE id=?', [item.job_id]);
+      if (!(await canAccessJob(x, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
+      await x.run('UPDATE job_items SET comment=?, comment_by=?, comment_at=? WHERE id=?', [str(req.body?.comment, 2000), req.user.id, now(), item.id]);
       return job.id;
     });
     return getJob(db, jobId);
