@@ -4,7 +4,7 @@
   "description": "Assemble the Crew. Power the Wire.",
   "start_url": "/tablet",
   "display": "standalone",
-  "background_color": "#06302f",
-  "theme_color": "#0a4645",
+  "background_color": "#031d1c",
+  "theme_color": "#031d1c",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

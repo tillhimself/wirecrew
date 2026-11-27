@@ -45,7 +45,7 @@
         <form id="c-form" class="grid" autocomplete="off">
           <label class="field">Crew name<input type="text" name="name" maxlength="100" required placeholder="e.g. Crew A"></label>
           <label class="field">Crew leader<select name="leader_id" id="c-leader"></select></label>
-          <div class="field wide"><b style="font-size:13px;color:var(--teal-800)">Crew members</b>
+          <div class="field wide"><b style="font-size:13px;color:var(--head)">Crew members</b>
             <span class="hint muted small">Each person belongs to one crew at a time. Picking someone from another crew moves them here.</span>
             <div id="c-members" class="chips" style="margin-top:6px"></div></div>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="c-submit">+ Save crew</button>
@@ -842,16 +842,16 @@
       const dayCols = r.days.slice(-14);
       $('#count-reports').textContent = r.per_worker.length;
       $('#r-body').innerHTML = `
-        <h3 style="color:var(--teal-800);margin:4px 0 8px">Minutes per item by fixture <span class="small muted" style="font-weight:400">(all history: session minutes ÷ items completed)</span></h3>
+        <h3 style="color:var(--head);margin:4px 0 8px">Minutes per item by fixture <span class="small muted" style="font-weight:400">(all history: session minutes ÷ items completed)</span></h3>
         ${r.per_fixture.length ? `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Min per item</th><th>Items made</th><th>Runs</th></tr></thead><tbody>
           ${r.per_fixture.map(f => `<tr><td>${esc(fixLabel(f))}</td><td><b>${f.avg_minutes}</b></td><td>${f.total_qty}</td><td>${f.runs}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No completed timers yet.</p>'}
-        <h3 style="color:var(--teal-800);margin:18px 0 8px">Per person <span class="small muted" style="font-weight:400">(time counts for every person on the crew while the timer runs)</span></h3>
+        <h3 style="color:var(--head);margin:18px 0 8px">Per person <span class="small muted" style="font-weight:400">(time counts for every person on the crew while the timer runs)</span></h3>
         ${r.per_worker.length ? `<div class="table-scroll"><table class="list"><thead><tr><th>Person</th><th>Total time</th><th>Items credited</th><th>Min per item</th></tr></thead><tbody>
           ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td><td>${fmtMin(w.minutes)}</td><td>${w.items}</td><td><b>${w.minutes_per_item ?? '-'}</b></td></tr>`).join('')}</tbody></table></div>
-        <h3 style="color:var(--teal-800);margin:18px 0 8px">Daily rollup (minutes)</h3>
+        <h3 style="color:var(--head);margin:18px 0 8px">Daily rollup (minutes)</h3>
         <div class="table-scroll"><table class="list heat"><thead><tr><th>Person</th>${dayCols.map(d => `<th>${d.slice(5)}</th>`).join('')}</tr></thead><tbody>
           ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td>${dayCols.map(d => `<td class="v">${w.daily[d] ? Math.round(w.daily[d]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-        <h3 style="color:var(--teal-800);margin:18px 0 8px">Weekly rollup (weeks start Monday)</h3>
+        <h3 style="color:var(--head);margin:18px 0 8px">Weekly rollup (weeks start Monday)</h3>
         <div class="table-scroll"><table class="list heat"><thead><tr><th>Person</th>${r.weeks.map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>
           ${r.per_worker.map(w => `<tr><td>${esc(w.name)}</td>${r.weeks.map(d => `<td class="v">${w.weekly[d] ? fmtMin(w.weekly[d]) : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
         <p class="small muted">Time zone: ${esc(r.timezone)}</p>` : '<p class="empty">No logged time in this period.</p>'}`;

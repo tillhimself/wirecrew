@@ -192,7 +192,7 @@
         <summary>Job history <span class="small muted">(${(job.history || []).length} recent)</span></summary>
         ${historyList(job.history || [])}
       </details>`}
-      ${T.recent_done.length ? `<div class="tab-panel"><h3 style="margin:0 0 6px;color:var(--teal-800)">Recently finished</h3>${T.recent_done.map(j => `<div class="small">${esc(j.name)}${j.so_number ? ` · SO# ${esc(j.so_number)}` : ''} · ${fmtMin(j.logged_minutes)} · <button class="btn sm ghost" data-job-reopen="${j.id}">Reopen</button></div>`).join('')}</div>` : ''}`;
+      ${T.recent_done.length ? `<div class="tab-panel"><h3 style="margin:0 0 6px;color:var(--head)">Recently finished</h3>${T.recent_done.map(j => `<div class="small">${esc(j.name)}${j.so_number ? ` · SO# ${esc(j.so_number)}` : ''} · ${fmtMin(j.logged_minutes)} · <button class="btn sm ghost" data-job-reopen="${j.id}">Reopen</button></div>`).join('')}</div>` : ''}`;
     setOffline(!navigator.onLine);
   }
   let renderPending = false;
