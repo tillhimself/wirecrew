@@ -321,7 +321,7 @@ body.tv-mode { background: var(--teal-950); }
 @media (max-width: 760px) { .tl-head { grid-template-columns: 18px 1fr; } .tl-main { grid-column: 1 / -1; } }
 
 /* ---------- floating stat counters (Stats & charts) ---------- */
-/* Chamfered "plate" with a dark-to-light teal gradient frame, a textured dark-teal face,
+/* Chamfered "plate" (no outline frame) with a textured dark-teal face,
    and orange numbers. It floats above the module on a soft shadow and lifts further on hover. */
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; margin: 8px 0 18px; padding: 4px 2px 8px; }
 .stat {
@@ -334,9 +334,9 @@ body.tv-mode { background: var(--teal-950); }
 .stat-frame, .stat-in {
   clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
 }
-.stat-frame { padding: 3px; background: linear-gradient(135deg, var(--teal-950) 0%, var(--teal-700) 45%, var(--teal-300) 100%); }
+.stat-frame { padding: 0; background: none; height: 100%; }
+.stat-in { height: 100%; box-sizing: border-box; }
 .stat-in {
-  --cut: 12.8px;
   position: relative; min-height: 86px; padding: 14px 14px 12px 16px; display: flex; flex-direction: column; justify-content: center; gap: 5px;
   background:
     repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0 2px, transparent 2px 9px),
