@@ -66,11 +66,12 @@
           <label class="field">Mounting type<select name="mounting_type"><option value="">Select…</option>${App.MOUNTING.map(m => `<option>${m}</option>`).join('')}</select></label>
           <div class="field">Lens<select name="lens" id="f-lens"></select>
             <input type="text" id="f-lens-new" maxlength="40" placeholder="New lens name, e.g. WALLWASH" hidden style="margin-top:6px"></div>
-          <label class="field">Time per item <span class="hint">Optional, minutes</span><input type="number" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
+          <label class="field">Time per item <span class="hint">Minutes. Overrides history; leave empty to use history</span><input type="number" name="time_per_item" min="0" step="0.1" inputmode="decimal"></label>
           <div class="actions wide" style="margin-top:0"><button class="btn primary" type="submit" id="f-submit">+ Save fixture</button>
           <button class="btn ghost" type="button" id="f-cancel" hidden>Cancel edit</button></div>
         </form>
-        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures"><label class="toggle-inline"><input type="checkbox" id="f-show-archived"> Show archived <span id="f-archived-count"></span></label>`)}
+        ${csvTools('fixtures', `<input type="search" class="search" id="f-search" placeholder="Search fixtures"><label class="toggle-inline"><input type="checkbox" id="f-show-archived"> Show archived <span id="f-archived-count"></span></label>
+          <button type="button" class="btn sm ghost reset" id="f-reset-all" title="Start time-per-item history again for every saved fixture">↺ Reset all history</button>`)}
         ${subBox('fixtures-list', 'Saved fixtures', '<div id="f-list"></div>')}
       `)}
       ${moduleBox('jobs', 'CREATE NEW JOB', `
@@ -400,6 +401,11 @@
     $('#f-cancel').onclick = resetFixtureForm;
     $('#f-search').oninput = renderFixtures;
     $('#f-show-archived').onchange = renderFixtures;
+    $('#f-reset-all').onclick = async () => {
+      const n = D.fixtures.filter(x => x.history).length;
+      if (!(await App.confirm(`Reset the time-per-item history for ALL ${D.fixtures.length} saved fixtures${n ? ` (${n} have history now)` : ''}? History starts counting again from now. Old timer data stays in the database and in Reports, and admin-entered times keep being used.`, 'Reset all history'))) return;
+      try { const r = await api('POST', '/api/fixtures/history/reset', {}); toast(`History reset for ${r.reset} fixtures`); loadAll(true); } catch (err) { fail(err); }
+    };
     $('#f-list').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-act]');
       if (!b) return;
@@ -415,6 +421,9 @@
         $('#f-cancel').hidden = false;
         f.scrollIntoView({ behavior: 'smooth', block: 'center' });
         f.name.focus(); closeNames();
+      } else if (b.dataset.act === 'reset-history') {
+        if (!(await App.confirm(`Reset the time-per-item history of "${label}" (now ${fx.history.avg_minutes} min from ${fx.history.total_qty} made)? It starts counting again from now. The old timer data stays in the database and in Reports.${fx.time_per_item != null ? ` The admin value (${fx.time_per_item} min) keeps being used.` : ''}`, 'Reset history'))) return;
+        try { await api('POST', '/api/fixtures/history/reset', { fixture_ids: [fx.id] }); toast('History reset'); loadAll(true); } catch (err) { fail(err); }
       } else if (b.dataset.act === 'archive' || b.dataset.act === 'restore') {
         const archived = b.dataset.act === 'archive';
         if (archived && !(await App.confirm(`Archive "${label}"? It disappears from the job picker, but its history stays and you can restore it any time.`, 'Archive'))) return;
@@ -469,12 +478,15 @@
     $('#subtitle-fixtures-list').textContent = `Saved fixtures (${list.length})`;
     if (!editingFixture && document.activeElement !== $('#f-lens') && $('#f-lens').value !== NEW_LENS) renderLensOptions($('#f-lens').value);
     if (!list.length) { $('#f-list').innerHTML = `<p class="empty">${D.fixtures.length ? 'No fixtures match.' : 'No fixtures yet.'}</p>`; return; }
-    $('#f-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Size</th><th>Type / Mounting</th><th>Lens</th><th>Min / item <span class="small muted" style="font-weight:400">planned · history</span></th><th></th></tr></thead><tbody>
+    $('#f-list').innerHTML = `<div class="table-scroll"><table class="list"><thead><tr><th>Fixture</th><th>Size</th><th>Type / Mounting</th><th>Lens</th><th>Time / item</th><th></th></tr></thead><tbody>
       ${list.map(f => `<tr class="${f.archived ? 'archived-row' : ''}"><td><b>${esc(f.name)}</b>${f.archived ? ' <span class="badge muted-badge">ARCHIVED</span>' : ''}</td><td>${esc(f.size || '-')}</td>
         <td>${f.ind ? '<span class="badge">IND</span> ' : f.run ? '<span class="badge">RUN</span> ' : ''}${esc(f.mounting_type || (f.ind || f.run ? '' : '-'))}</td>
         <td>${f.lens ? `<span class="badge lens">${esc(f.lens)}</span>` : '-'}</td>
-        <td>${f.time_per_item == null && !f.history ? '<span class="muted">-</span>' : `${f.time_per_item != null ? `<b>${esc(f.time_per_item)}</b>` : '<span class="muted">-</span>'} · ${f.history ? `<b style="color:var(--orange-dark)" title="from ${f.history.total_qty} made in ${f.history.runs} runs">${esc(f.history.avg_minutes)}</b> <span class="small muted">(${f.history.total_qty} made)</span>` : '<span class="muted small" title="No history yet">-</span>'}`}</td>
+        <td class="tpi">${f.effective_time_per_item == null ? '<span class="muted">-</span>' : `<b class="tpi-v">${esc(f.effective_time_per_item)} min</b>
+          <span class="badge ${f.time_source === 'admin' ? 'src-admin' : 'src-hist'}">${f.time_source === 'admin' ? 'SET BY ADMIN' : 'HISTORY'}</span>`}
+          <div class="small muted">${f.history ? `History ${esc(f.history.avg_minutes)} min (${f.history.total_qty} made, ${f.history.runs} run${f.history.runs === 1 ? "" : "s"})` : 'No history yet'}${f.history_reset_at ? ` · reset ${fmtDate(f.history_reset_at)}${f.history_reset_by_name ? ` by ${esc(f.history_reset_by_name)}` : ''}` : ''}</div></td>
         <td class="row-actions"><div class="row-acts"><button class="btn sm ghost" data-act="edit" data-id="${f.id}">Edit</button>
+          ${f.history ? `<button class="btn sm ghost reset" data-act="reset-history" data-id="${f.id}" title="Reset this fixture's time-per-item history">↺ History</button>` : ''}
           ${f.archived ? `<button class="btn sm ghost" data-act="restore" data-id="${f.id}">Restore</button>` : `<button class="btn sm ghost" data-act="archive" data-id="${f.id}">Archive</button>`}
           <button class="btn sm danger" data-act="delete" data-id="${f.id}" ${f.used_in_jobs ? `title="Used in ${f.used_in_jobs} job(s): archive instead"` : 'title="Delete permanently"'}>Delete</button></div></td></tr>`).join('')}</tbody></table></div>`;
   }
@@ -703,15 +715,15 @@
 
     // ---- Crews & worker pool (each column folds on its own) ----
     $('#board').innerHTML = `
-      <div class="col pool" data-crew="pool">
+      <div class="col pool" data-crew="pool"><div class="col-plate">
         <div class="col-head" data-fold="bcol-pool">${chev}<h3>Worker Pool</h3><span class="badge">${board.pool.length}</span></div>
         <div class="col-body">
           <div class="stats">Not in any crew</div>
           ${board.pool.map(p => person(p, null, null)).join('') || '<p class="empty">Everyone is in a crew.</p>'}
           ${board.individual_jobs.length ? `<div class="col-section">Jobs without a crew</div>${board.individual_jobs.map(j => jobMini(j, null) + (j.worker_name ? `<div class="small muted" style="margin:-4px 0 6px 6px">→ ${esc(j.worker_name)}</div>` : '')).join('')}` : ''}
         </div>
-      </div>
-      ${board.crews.map(c => `<div class="col" data-crew="${c.id}">
+      </div></div>
+      ${board.crews.map(c => `<div class="col" data-crew="${c.id}"><div class="col-plate">
         <div class="col-head" data-fold="bcol-${c.id}">${chev}<h3>${esc(c.name)}</h3><span class="badge" title="Workers in this crew">${c.members.length}</span>${c.jobs.some(j => j.running) ? '<span class="dot on" title="Timer running"></span>' : ''}</div>
         ${crewSummary(c)}
         <div class="col-body">
@@ -722,7 +734,7 @@
           <div class="col-section">Open jobs (${c.jobs.length})</div>
           ${c.jobs.map(j => jobMini(j, c.id)).join('') || '<p class="empty small">No open jobs.</p>'}
         </div>
-      </div>`).join('')}
+      </div></div>`).join('')}
       ${board.crews.length ? '' : '<p class="empty">Create a crew to start rebalancing.</p>'}`;
 
     renderBoardStats();

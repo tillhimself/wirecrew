@@ -288,7 +288,7 @@ const expect = (cond, msg) => { if (!cond) throw new Error('ASSERT: ' + msg); };
   await page.reload();
   await page.waitForSelector('#mod-workers');
   const fxText = await page.textContent('#f-list');
-  expect(/Linear Pendant[\s\S]*\(5 made\)/.test(fxText), 'history time per item shown');
+  expect(/Linear Pendant[\s\S]*5 made/.test(fxText), 'history time per item shown');
   if (await page.$eval('#mod-timers', e => e.classList.contains('folded'))) await page.click('#mod-timers > .mod-head h2');
   await page.waitForSelector('#t-list table');
   if (await page.$eval('#mod-reports', e => e.classList.contains('folded'))) await page.click('#mod-reports > .mod-head h2');

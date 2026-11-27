@@ -191,11 +191,13 @@ function createApp(opts = {}) {
   }
 
   // ---------- fixtures: planned + history ----------
-  async function fixtureHistory(x) {
+  // Time-per-item history. Runs before a fixture's history_reset_at are ignored unless allTime is set (reports).
+  async function fixtureHistory(x, allTime = false) {
     const rows = await x.all(`
       SELECT ji.fixture_id, SUM(r.ended_at - r.started_at)::float8 ms, SUM(r.qty_completed)::int qty, COUNT(DISTINCT COALESCE(r.session_id, r.id))::int runs
-      FROM runs r JOIN job_items ji ON ji.id=r.job_item_id
+      FROM runs r JOIN job_items ji ON ji.id=r.job_item_id JOIN fixtures fx ON fx.id=ji.fixture_id
       WHERE r.ended_at IS NOT NULL AND r.reset_at IS NULL
+        AND (${allTime ? 'TRUE' : 'fx.history_reset_at IS NULL OR r.started_at >= fx.history_reset_at'})
         AND COALESCE(r.session_id, r.id) IN (SELECT COALESCE(session_id, id) FROM runs WHERE qty_completed > 0 AND reset_at IS NULL)
       GROUP BY ji.fixture_id`);
     const map = new Map();
@@ -206,8 +208,14 @@ function createApp(opts = {}) {
   async function listFixtures(x) {
     const hist = await fixtureHistory(x);
     const used = new Map((await x.all('SELECT fixture_id, COUNT(DISTINCT job_id)::int n FROM job_items GROUP BY fixture_id')).map(r => [r.fixture_id, r.n]));
+    const resetBy = new Map((await x.all(`SELECT DISTINCT ON (h.fixture_id) h.fixture_id, u.name FROM fixture_history_resets h
+      LEFT JOIN users u ON u.id=h.reset_by ORDER BY h.fixture_id, h.reset_at DESC`)).map(r => [r.fixture_id, r.name]));
     return (await x.all('SELECT * FROM fixtures ORDER BY lower(name), lower(size)')).map(f => ({
       ...f, ind: !!f.ind, run: !!f.run, archived: !!f.archived, used_in_jobs: used.get(f.id) || 0, history: hist.get(f.id) || null,
+      // admin value overrides history; history is used when the admin left it empty
+      effective_time_per_item: f.time_per_item ?? (hist.get(f.id)?.avg_minutes ?? null),
+      time_source: f.time_per_item != null ? 'admin' : hist.get(f.id) ? 'history' : null,
+      history_reset_by_name: resetBy.get(f.id) || null,
     }));
   }
   async function listLenses(x) {
@@ -593,7 +601,7 @@ function createApp(opts = {}) {
       daily: Object.fromEntries(Object.entries(o.daily).map(([k, v]) => [k, round2(v)])),
       weekly: Object.fromEntries(Object.entries(o.weekly).map(([k, v]) => [k, round2(v)])),
     })).sort((a, b) => a.name.localeCompare(b.name));
-    const hist = await fixtureHistory(x);
+    const hist = await fixtureHistory(x, true);
     const perFixture = (await x.all('SELECT id, name, size FROM fixtures')).filter(f => hist.has(f.id)).map(f => ({ ...f, ...hist.get(f.id) }));
     const dayList = [];
     for (let i = days - 1; i >= 0; i--) {
@@ -1191,6 +1199,25 @@ function createApp(opts = {}) {
     });
     return (await listFixtures(db)).find(v => v.id === id);
   }));
+  // Reset time-per-item history: nothing is deleted. Runs stay in the database (reports keep them);
+  // the fixture's history simply starts again from now, and each reset is logged with who/when/what it was.
+  app.post('/api/fixtures/history/reset', admin, wrap(async (req) => {
+    const ids = Array.isArray(req.body?.fixture_ids) ? req.body.fixture_ids.map(Number).filter(Number.isInteger) : null;
+    const t = now();
+    const n = await tx(async (x) => {
+      const hist = await fixtureHistory(x);
+      const rows = ids ? await x.all('SELECT id FROM fixtures WHERE id = ANY(?::int[])', [ids]) : await x.all('SELECT id FROM fixtures');
+      if (ids && rows.length !== ids.length) throw new HttpError(404, 'Fixture not found');
+      for (const r of rows) {
+        const h = hist.get(r.id);
+        await x.run('INSERT INTO fixture_history_resets(fixture_id,reset_by,reset_at,avg_minutes_before,items_before,runs_before) VALUES (?,?,?,?,?,?)',
+          [r.id, req.user.id, t, h ? h.avg_minutes : null, h ? h.total_qty : 0, h ? h.runs : 0]);
+        await x.run('UPDATE fixtures SET history_reset_at=?, updated_at=? WHERE id=?', [t, t, r.id]);
+      }
+      return rows.length;
+    });
+    return { reset: n, fixtures: await listFixtures(db) };
+  }));
   app.post('/api/fixtures/:id/archive', admin, wrap(async (req) => {
     const id = await fixtureParam(req);
     const archived = req.body && req.body.archived !== undefined ? truthy(req.body.archived) : true;
@@ -1201,7 +1228,10 @@ function createApp(opts = {}) {
     const id = await fixtureParam(req);
     const used = await db.one('SELECT COUNT(DISTINCT job_id)::int n FROM job_items WHERE fixture_id=?', [id]);
     if (used.n) throw new HttpError(409, `This fixture is used in ${used.n} job${used.n > 1 ? 's' : ''}, so it can't be deleted without losing job history. Archive it instead.`);
-    await db.run('DELETE FROM fixtures WHERE id=?', [id]);
+    await tx(async (x) => {
+      await x.run('DELETE FROM fixture_history_resets WHERE fixture_id=?', [id]); // unused fixture: nothing measured to keep
+      await x.run('DELETE FROM fixtures WHERE id=?', [id]);
+    });
     return { ok: true };
   }));
 
@@ -1269,7 +1299,7 @@ function createApp(opts = {}) {
 
   // ---- full data backup (admin): every table as JSON ----
   app.get('/api/admin/backup', admin, wrap(async (req, res) => {
-    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events'];
+    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events', 'fixture_history_resets'];
     const out = { app: 'WIRECREW', version: APP_VERSION, exported_at: new Date().toISOString(), tables: {} };
     for (const t of tables) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     out.tables.users = out.tables.users.map(({ password_hash, ...u }) => u);

@@ -477,6 +477,27 @@ test('tablet: pause/resume a fixture, reset keeps data and logs who/when', async
   ok(await A.get(`/api/jobs/${j.id}/history`));
 });
 
+test('fixtures: reset time-per-item history, admin value overrides history', async () => {
+  let fx = ok(await A.get('/api/fixtures')).find(f => f.id === S.f1);
+  assert.ok(fx.history && fx.history.avg_minutes > 0, 'has history');
+  assert.equal(fx.time_source, 'admin'); // f1 has time_per_item 12 set by admin
+  assert.equal(fx.effective_time_per_item, 12);
+  const f2 = ok(await A.get('/api/fixtures')).find(f => f.id === S.f2);
+  const r1 = ok(await A.post('/api/fixtures/history/reset', { fixture_ids: [S.f1] }));
+  assert.equal(r1.reset, 1);
+  fx = r1.fixtures.find(f => f.id === S.f1);
+  assert.equal(fx.history, null, 'history cleared');
+  assert.equal(fx.effective_time_per_item, 12, 'admin value still used');
+  assert.ok(fx.history_reset_at && fx.history_reset_by_name);
+  assert.deepEqual(r1.fixtures.find(f => f.id === S.f2).history, f2.history, 'other fixtures untouched');
+  const kept = await DB().one('SELECT avg_minutes_before FROM fixture_history_resets WHERE fixture_id=?', [S.f1]);
+  assert.ok(kept.avg_minutes_before > 0, 'old average kept in the database');
+  const all = ok(await A.post('/api/fixtures/history/reset', {}));
+  assert.ok(all.fixtures.every(f => !f.history), 'all reset');
+  assert.ok(ok(await A.get('/api/reports/rollups')).per_fixture.length > 0, 'reports still show all-time data');
+  assert.equal((await S.L.post('/api/fixtures/history/reset', {})).status, 403);
+});
+
 test('login throttling', async () => {
   const c = new Client();
   for (let i = 0; i < 8; i++) await c.post('/api/login', { username: 'ghost', password: 'x' });
