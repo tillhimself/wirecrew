@@ -670,7 +670,7 @@ td.tpi .tpi-v { color: var(--head); font-size: 16px; }
 .col .person.lead { border-left: 4px solid var(--orange); }
 .col.pool .person.lead { border-left-color: #fff; }
 
-/* ---- Form polish 2.6.1: UPPER CASE labels, hints live inside the fields, equal label gap ---- */
+/* ---- Form polish 2.6.2: UPPER CASE labels, hints live inside the fields, equal label gap ---- */
 label.field, div.field { text-transform: uppercase; letter-spacing: .07em; font-size: 13px; font-weight: 700; gap: 7px; align-items: stretch; text-align: left; }
 label.field > *, div.field > * { text-transform: none; letter-spacing: normal; font-weight: 600; }
 label.field input, label.field select, label.field textarea, div.field input, div.field select, div.field textarea, .multi-btn, .chip-field { text-transform: none; letter-spacing: normal; font-size: 15px; }
@@ -687,3 +687,11 @@ form .actions { margin-bottom: 18px; }
 .modal form .actions, .modal .actions { margin-bottom: 0; }
 div.field > span:first-child { text-transform: uppercase; letter-spacing: .07em; font-weight: 700; }
 .line-items:empty { display: none; }
+
+/* ---- TV: SO# is the biggest thing on each row ---- */
+.tv-so { font-family: var(--font-head); font-size: 38px; font-weight: 700; line-height: 1; color: var(--orange); letter-spacing: .02em; text-shadow: 0 0 16px rgba(242, 129, 29, .3); display: flex; align-items: center; }
+.tv-so .live { font-size: 13px; text-shadow: none; }
+.tv-group h2 { font-size: 24px; }
+.gantt-row .label b { font-size: 19px; color: var(--head); }
+.gantt-row { grid-template-columns: 340px 1fr 210px; padding: 10px 0; }
+.tv-head .tag { font-style: normal; font-weight: 700; }

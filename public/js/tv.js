@@ -42,7 +42,7 @@
           const p = ((j.planned_minutes || 0) / maxMin) * 100;
           const l = (j.logged_minutes / maxMin) * 100;
           const over = j.planned_minutes != null && j.logged_minutes > j.planned_minutes;
-          return `<div class="gantt-row"><div class="label"><b>${esc(j.name)}${j.running ? '<span class="live">LIVE</span>' : ''}</b><span>${j.so_number ? `SO# ${esc(j.so_number)} · ` : ''}${j.done_qty}/${j.total_qty} items · ${j.progress}%</span></div>
+          return `<div class="gantt-row"><div class="label">${j.so_number ? `<div class="tv-so">SO# ${esc(j.so_number)}${j.running ? '<span class="live">LIVE</span>' : ''}</div>` : ''}<b>${esc(j.name)}${!j.so_number && j.running ? '<span class="live">LIVE</span>' : ''}</b><span>${j.done_qty}/${j.total_qty} items · ${j.progress}%</span></div>
             <div class="gantt-track"><div class="gantt-plan" style="width:${p}%"></div><div class="gantt-done ${over ? 'over' : ''}" style="width:${Math.min(100, l)}%"></div></div>
             <div class="nums">${fmtMin(j.logged_minutes)} / ${fmtMin(j.planned_minutes)}<br><span class="rem">${j.remaining_minutes != null ? (j.remaining_minutes >= 0 ? `${fmtMin(j.remaining_minutes)} left` : `${fmtMin(-j.remaining_minutes)} over`) : 'no plan'}</span></div></div>`;
         }).join('')}</div>`;
