@@ -193,9 +193,10 @@ function createApp(opts = {}) {
   // ---------- fixtures: planned + history ----------
   async function fixtureHistory(x) {
     const rows = await x.all(`
-      SELECT ji.fixture_id, SUM(r.ended_at - r.started_at)::float8 ms, SUM(r.qty_completed)::int qty, COUNT(*)::int runs
+      SELECT ji.fixture_id, SUM(r.ended_at - r.started_at)::float8 ms, SUM(r.qty_completed)::int qty, COUNT(DISTINCT COALESCE(r.session_id, r.id))::int runs
       FROM runs r JOIN job_items ji ON ji.id=r.job_item_id
-      WHERE r.ended_at IS NOT NULL AND r.qty_completed > 0
+      WHERE r.ended_at IS NOT NULL AND r.reset_at IS NULL
+        AND COALESCE(r.session_id, r.id) IN (SELECT COALESCE(session_id, id) FROM runs WHERE qty_completed > 0 AND reset_at IS NULL)
       GROUP BY ji.fixture_id`);
     const map = new Map();
     for (const r of rows) map.set(r.fixture_id, { avg_minutes: round2(r.ms / 60000 / r.qty), total_qty: r.qty, runs: r.runs });
@@ -248,7 +249,7 @@ function createApp(opts = {}) {
     const items = await x.all(`
       SELECT ji.*, f.name fixture_name, f.size fixture_size, f.mounting_type, f.lens, f.ind, f.run, f.time_per_item, cu.name comment_by_name
       FROM job_items ji JOIN fixtures f ON f.id=ji.fixture_id LEFT JOIN users cu ON cu.id=ji.comment_by WHERE ji.job_id = ANY(?::int[]) ORDER BY ji.id`, [ids]);
-    const runs = await x.all('SELECT * FROM runs WHERE job_id = ANY(?::int[])', [ids]);
+    const runs = await x.all('SELECT * FROM runs WHERE job_id = ANY(?::int[]) AND reset_at IS NULL ORDER BY started_at, id', [ids]);
     const byItem = new Map();
     for (const r of runs) {
       if (!byItem.has(r.job_item_id)) byItem.set(r.job_item_id, []);
@@ -263,6 +264,10 @@ function createApp(opts = {}) {
       const perItem = it.time_per_item ?? (h ? h.avg_minutes : null);
       const planned = it.planned_minutes ?? (perItem != null ? perItem * it.qty : null);
       const running = rs.find(r => !r.ended_at) || null;
+      const last = rs[rs.length - 1] || null;
+      const sessionOf = (r) => r.session_id || r.id;
+      const sessionBefore = (r) => rs.filter(o => o.id !== r.id && sessionOf(o) === sessionOf(r) && o.ended_at).reduce((sum, o) => sum + (o.ended_at - o.started_at), 0);
+      const paused = !running && last && last.paused ? last : null;
       byJob.get(it.job_id).items.push({
         id: it.id, fixture_id: it.fixture_id, fixture_name: it.fixture_name, fixture_size: it.fixture_size,
         mounting_type: it.mounting_type, lens: it.lens, type: it.ind ? 'IND' : it.run ? 'RUN' : '',
@@ -272,7 +277,8 @@ function createApp(opts = {}) {
         planned_is_custom: it.planned_minutes != null,
         logged_minutes: round2(logged),
         minutes_per_item: qty_done > 0 ? round2(rs.filter(r => r.ended_at).reduce((s, r) => s + runMinutes(r), 0) / qty_done) : null,
-        running_run: running ? { id: running.id, started_at: running.started_at, started_by: running.started_by } : null,
+        running_run: running ? { id: running.id, started_at: running.started_at, started_by: running.started_by, session_ms_before: sessionBefore(running) } : null,
+        paused_run: paused ? { id: paused.id, paused_at: paused.ended_at, session_ms: sessionBefore(paused) + (paused.ended_at - paused.started_at) } : null,
       });
     }
     return [...byJob.values()].map(j => {
@@ -291,6 +297,7 @@ function createApp(opts = {}) {
         total_qty: totalQty, done_qty: doneQty,
         progress: totalQty ? Math.round((doneQty / totalQty) * 100) : 0,
         running: j.items.some(i => i.running_run),
+        paused: j.items.some(i => i.paused_run && !i.done),
       };
     });
   }
@@ -430,9 +437,12 @@ function createApp(opts = {}) {
       ? await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_crew_id=? AND r.job_id<>?', [ownerCrew, job.id])
       : await x.one('SELECT r.id, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.ended_at IS NULL AND r.owner_worker_id=? AND r.job_id<>?', [ownerWorker, job.id]);
     if (busy) throw new HttpError(409, `A timer is running on another job (${busy.name}). Stop it first.`);
-    const t = clampAt(at);
-    const run = await x.one(`INSERT INTO runs(job_id,job_item_id,owner_crew_id,owner_worker_id,started_by,started_at)
-                             VALUES (?,?,?,?,?,?) RETURNING id`, [job.id, item.id, ownerCrew, ownerWorker, user.id, t]);
+    const last = await x.one('SELECT * FROM runs WHERE job_item_id=? AND reset_at IS NULL ORDER BY started_at DESC, id DESC LIMIT 1', [item.id]);
+    const resumeOf = last && last.paused && last.ended_at ? last : null;
+    const t = clampAt(at, resumeOf ? resumeOf.ended_at : 0);
+    const run = await x.one(`INSERT INTO runs(job_id,job_item_id,owner_crew_id,owner_worker_id,started_by,started_at,session_id)
+                             VALUES (?,?,?,?,?,?,?) RETURNING id`, [job.id, item.id, ownerCrew, ownerWorker, user.id, t, resumeOf ? (resumeOf.session_id || resumeOf.id) : null]);
+    await logEvent(x, { job_id: job.id, job_item_id: item.id, run_id: run.id, user_id: user.id, type: resumeOf ? 'resume' : 'start', at: t });
     if (ownerCrew) {
       for (const m of await x.all('SELECT user_id FROM crew_members WHERE crew_id=?', [ownerCrew])) {
         await x.run('INSERT INTO run_participants(run_id,user_id,joined_at) VALUES (?,?,?)', [run.id, m.user_id, t]);
@@ -456,19 +466,89 @@ function createApp(opts = {}) {
     if (!run) throw new HttpError(404, 'Timer not found');
     const job = await x.one('SELECT * FROM jobs WHERE id=?', [run.job_id]);
     if (!(await canAccessJob(x, user, job))) throw new HttpError(403, 'This job is not assigned to you');
-    if (run.ended_at) return run; // idempotent (offline replays)
+    if (run.reset_at) throw bad('This timer was reset');
+    const finalizing = run.ended_at && run.paused; // STOP pressed while paused
+    if (run.ended_at && !finalizing) return run; // idempotent (offline replays)
     const q = Number(qty);
     if (!Number.isInteger(q) || q < 0 || q > 100000) throw bad('Enter how many items were completed (0 or more)');
-    const t = clampAt(at, run.started_at);
+    const t = finalizing ? run.ended_at : clampAt(at, run.started_at);
     let photoName = null;
     if (photo) {
       const p = parsePhoto(photo);
       photoName = `run-${runId}-${crypto.randomBytes(6).toString('hex')}.${p.ext}`;
       await x.run('INSERT INTO photos(name,run_id,mime,data,created_at) VALUES (?,?,?,?,?)', [photoName, runId, p.mime, p.buf, now()]);
     }
-    await x.run('UPDATE runs SET ended_at=?, qty_completed=?, notes=?, photo=? WHERE id=?', [t, q, str(notes, 2000), photoName, runId]);
+    await x.run('UPDATE runs SET ended_at=?, qty_completed=?, notes=?, photo=?, paused=0 WHERE id=?', [t, q, str(notes, 2000), photoName, runId]);
     await x.run('UPDATE run_participants SET left_at=? WHERE run_id=? AND left_at IS NULL', [t, runId]);
+    const ses = await sessionRuns(x, run);
+    await logEvent(x, { job_id: run.job_id, job_item_id: run.job_item_id, run_id: run.id, user_id: user.id, type: 'stop', at: finalizing ? now() : t,
+      minutes: ses.minutes, qty: q, details: str(notes, 2000) });
+    const out = await x.one('SELECT * FROM runs WHERE id=?', [runId]);
+    return { ...out, session_minutes: ses.minutes };
+  }
+
+  async function sessionRuns(x, run) {
+    const sid = run.session_id || run.id;
+    const rows = await x.all('SELECT * FROM runs WHERE (id=? OR session_id=?) ORDER BY started_at', [sid, sid]);
+    return { rows, minutes: round2(rows.reduce((s, r) => s + ((r.ended_at || now()) - r.started_at), 0) / 60000) };
+  }
+
+  async function logEvent(x, e) {
+    await x.run('INSERT INTO job_events(job_id,job_item_id,run_id,user_id,type,minutes,qty,details,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      [e.job_id, e.job_item_id ?? null, e.run_id ?? null, e.user_id ?? null, e.type, e.minutes ?? null, e.qty ?? null, e.details || '', e.at || now()]);
+  }
+
+  async function jobEvents(x, ids, limit = 60) {
+    if (!ids.length) return new Map();
+    const rows = await x.all(`
+      SELECT e.*, u.name user_name, f.name fixture_name, f.size fixture_size
+      FROM job_events e LEFT JOIN users u ON u.id=e.user_id LEFT JOIN job_items ji ON ji.id=e.job_item_id LEFT JOIN fixtures f ON f.id=ji.fixture_id
+      WHERE e.job_id = ANY(?::int[]) ORDER BY e.created_at DESC, e.id DESC`, [ids]);
+    const map = new Map();
+    for (const r of rows) {
+      if (!map.has(r.job_id)) map.set(r.job_id, []);
+      const list = map.get(r.job_id);
+      if (list.length < limit) list.push({ id: r.id, type: r.type, at: r.created_at, user_name: r.user_name, minutes: r.minutes, qty: r.qty, details: r.details,
+        job_item_id: r.job_item_id, fixture: r.fixture_name ? `${r.fixture_name}${r.fixture_size ? ` (${r.fixture_size})` : ''}` : null });
+    }
+    return map;
+  }
+
+  async function pauseRun(x, user, runId, at) {
+    const run = await x.one('SELECT * FROM runs WHERE id=? FOR UPDATE', [runId]);
+    if (!run) throw new HttpError(404, 'Timer not found');
+    const job = await x.one('SELECT * FROM jobs WHERE id=?', [run.job_id]);
+    if (!(await canAccessJob(x, user, job))) throw new HttpError(403, 'This job is not assigned to you');
+    if (run.ended_at) return run; // idempotent (offline replays)
+    const t = clampAt(at, run.started_at);
+    await x.run('UPDATE runs SET ended_at=?, qty_completed=0, paused=1 WHERE id=?', [t, runId]);
+    await x.run('UPDATE run_participants SET left_at=? WHERE run_id=? AND left_at IS NULL', [t, runId]);
+    const ses = await sessionRuns(x, run);
+    await logEvent(x, { job_id: run.job_id, job_item_id: run.job_item_id, run_id: run.id, user_id: user.id, type: 'pause', at: t, minutes: ses.minutes });
     return x.one('SELECT * FROM runs WHERE id=?', [runId]);
+  }
+
+  // RESET: cancel the fixture's current (running or paused) timer session. Nothing is deleted:
+  // the runs are kept with reset_at/reset_by (and excluded from totals) and the reset is logged in the job history.
+  async function resetItem(x, user, itemId) {
+    const item = await x.one('SELECT * FROM job_items WHERE id=?', [itemId]);
+    if (!item) throw new HttpError(404, 'Item not found');
+    const job = await x.one('SELECT * FROM jobs WHERE id=? FOR UPDATE', [item.job_id]);
+    if (!(await canAccessJob(x, user, job))) throw new HttpError(403, 'This job is not assigned to you');
+    const last = await x.one('SELECT * FROM runs WHERE job_item_id=? AND reset_at IS NULL ORDER BY started_at DESC, id DESC LIMIT 1', [item.id]);
+    if (!last || (last.ended_at && !last.paused)) throw bad('Nothing to reset: this fixture has no running or paused timer');
+    const t = now();
+    if (!last.ended_at) {
+      await x.run('UPDATE runs SET ended_at=?, qty_completed=0 WHERE id=?', [t, last.id]);
+      await x.run('UPDATE run_participants SET left_at=? WHERE run_id=? AND left_at IS NULL', [t, last.id]);
+    }
+    const ses = await sessionRuns(x, last);
+    const ids = ses.rows.map(r => r.id);
+    await x.run('UPDATE runs SET reset_at=?, reset_by=?, paused=0 WHERE id = ANY(?::int[])', [t, user.id, ids]);
+    const from = Math.min(...ses.rows.map(r => r.started_at));
+    await logEvent(x, { job_id: job.id, job_item_id: item.id, run_id: last.id, user_id: user.id, type: 'reset', at: t, minutes: ses.minutes, qty: 0,
+      details: `Reset ${ses.minutes} min of timer time (${ids.length} segment${ids.length > 1 ? 's' : ''}, started ${new Date(from).toISOString()}). Kept in the database, not counted in totals.` });
+    return { job_id: job.id, minutes: ses.minutes, runs: ids.length };
   }
 
   // ---------- reports ----------
@@ -490,7 +570,7 @@ function createApp(opts = {}) {
              u.name, ji.fixture_id
       FROM run_participants p JOIN runs r ON r.id=p.run_id JOIN users u ON u.id=p.user_id
       JOIN job_items ji ON ji.id=r.job_item_id
-      WHERE COALESCE(p.left_at, ?) >= ?`, [t, since]);
+      WHERE COALESCE(p.left_at, ?) >= ? AND r.reset_at IS NULL`, [t, since]);
     const people = new Map();
     for (const p of parts) {
       const mins = ((p.left_at || t) - p.joined_at) / 60000;
@@ -526,7 +606,7 @@ function createApp(opts = {}) {
 
   async function listRuns(x, status, limit = 200) {
     const t = now();
-    const where = status === 'running' ? 'r.ended_at IS NULL' : status === 'completed' ? 'r.ended_at IS NOT NULL' : 'TRUE';
+    const where = (status === 'running' ? 'r.ended_at IS NULL' : status === 'completed' ? 'r.ended_at IS NOT NULL' : 'TRUE') + ' AND r.reset_at IS NULL';
     const rows = await x.all(`
       SELECT r.*, j.name job_name, j.so_number, f.name fixture_name, f.size fixture_size, c.name crew_name,
              w.name worker_name, s.name started_by_name
@@ -582,11 +662,12 @@ function createApp(opts = {}) {
     if (!openJobs.length) return [];
     const ids = openJobs.map(j => j.id);
     const spans = await x.all(`SELECT job_id, MIN(started_at) first_start, MAX(COALESCE(ended_at, ?)) last_activity, COUNT(*)::int runs
-                               FROM runs WHERE job_id = ANY(?::int[]) GROUP BY job_id`, [now(), ids]);
+                               FROM runs WHERE job_id = ANY(?::int[]) AND reset_at IS NULL GROUP BY job_id`, [now(), ids]);
+    const ev = await jobEvents(x, ids, 15);
     return openJobs.map(j => {
       const sp = spans.find(v => v.job_id === j.id) || {};
       return {
-        id: j.id, name: j.name, so_number: j.so_number, status: j.status, notes: j.notes, notes_by_name: j.notes_by_name, notes_at: j.notes_at,
+        id: j.id, name: j.name, so_number: j.so_number, status: j.status, history: ev.get(j.id) || [], notes: j.notes, notes_by_name: j.notes_by_name, notes_at: j.notes_at,
         crew_id: j.crew_id, crew_name: j.crew_name, worker_id: j.worker_id, worker_name: j.worker_name,
         created_at: j.created_at, first_start: sp.first_start || null, last_activity: sp.last_activity || null, runs: sp.runs || 0,
         planned_minutes: j.planned_minutes, logged_minutes: j.logged_minutes, remaining_minutes: j.remaining_minutes,
@@ -595,7 +676,7 @@ function createApp(opts = {}) {
           id: i.id, label: `${i.fixture_name}${i.fixture_size ? ` (${i.fixture_size})` : ''}`, type: i.type,
           qty: i.qty, qty_done: Math.min(i.qty_done, i.qty), done: i.done,
           planned_minutes: i.planned_minutes, logged_minutes: i.logged_minutes, minutes_per_item: i.minutes_per_item,
-          running: !!i.running_run, comment: i.comment, comment_by_name: i.comment_by_name,
+          running: !!i.running_run, paused: !!i.paused_run && !i.done, comment: i.comment, comment_by_name: i.comment_by_name,
         })),
       };
     });
@@ -605,7 +686,7 @@ function createApp(opts = {}) {
   async function boardStats(x, { crews, members, pool, openJobs, runningPeople }) {
     const t = now();
     const today = dayKey(t);
-    const recent = await x.all(`SELECT r.started_at, r.ended_at, r.qty_completed FROM runs r WHERE r.ended_at IS NULL OR r.ended_at > ?`, [t - 36 * 3600000]);
+    const recent = await x.all(`SELECT r.started_at, r.ended_at, r.qty_completed FROM runs r WHERE r.reset_at IS NULL AND (r.ended_at IS NULL OR r.ended_at > ?)`, [t - 36 * 3600000]);
     let minutesToday = 0, itemsToday = 0;
     for (const r of recent) {
       if (dayKey(r.ended_at || t) !== today) continue;
@@ -1188,7 +1269,7 @@ function createApp(opts = {}) {
 
   // ---- full data backup (admin): every table as JSON ----
   app.get('/api/admin/backup', admin, wrap(async (req, res) => {
-    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants'];
+    const tables = ['users', 'crews', 'crew_members', 'crew_moves', 'fixtures', 'lens_types', 'jobs', 'job_items', 'runs', 'run_participants', 'job_events'];
     const out = { app: 'WIRECREW', version: APP_VERSION, exported_at: new Date().toISOString(), tables: {} };
     for (const t of tables) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     out.tables.users = out.tables.users.map(({ password_hash, ...u }) => u);
@@ -1219,6 +1300,8 @@ function createApp(opts = {}) {
     const members = crew ? await db.all('SELECT u.id, u.name, u.role FROM crew_members m JOIN users u ON u.id=m.user_id WHERE m.crew_id=? ORDER BY lower(u.name)', [crew.id]) : [];
     const jobs = await visibleJobs(db, u, false);
     const recentDone = (await visibleJobs(db, u, true)).filter(j => j.status === 'done').slice(0, 10);
+    const ev = await jobEvents(db, jobs.map(j => j.id), 40);
+    for (const j of jobs) j.history = ev.get(j.id) || [];
     return { user: await publicUser(u), crew, members, jobs, recent_done: recentDone, server_time: now() };
   }));
   app.post('/api/tablet/start', auth, wrap(async (req) => ({
@@ -1226,7 +1309,22 @@ function createApp(opts = {}) {
   })));
   app.post('/api/tablet/stop', auth, wrap(async (req) => {
     const r = await tx((x) => stopRun(x, req.user, Number(req.body?.run_id), req.body || {}));
-    return { run: r, minutes_per_item: r.qty_completed > 0 ? round2((r.ended_at - r.started_at) / 60000 / r.qty_completed) : null };
+    const mins = r.session_minutes ?? (r.ended_at - r.started_at) / 60000;
+    return { run: r, minutes_per_item: r.qty_completed > 0 ? round2(mins / r.qty_completed) : null };
+  }));
+  app.post('/api/tablet/pause', auth, wrap(async (req) => ({
+    run: await tx((x) => pauseRun(x, req.user, Number(req.body?.run_id), req.body?.at)),
+  })));
+  app.post('/api/tablet/items/:id/reset', auth, wrap(async (req) => {
+    const r = await tx((x) => resetItem(x, req.user, Number(req.params.id)));
+    return { ...r, job: await getJob(db, r.job_id) };
+  }));
+  app.get('/api/jobs/:id/history', auth, wrap(async (req) => {
+    const id = Number(req.params.id);
+    const job = await db.one('SELECT * FROM jobs WHERE id=?', [id]);
+    if (!job) throw new HttpError(404, 'Job not found');
+    if (!(await canAccessJob(db, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
+    return (await jobEvents(db, [id], 500)).get(id) || [];
   }));
   app.post('/api/tablet/items/:id/done', auth, wrap(async (req) => {
     const jobId = await tx(async (x) => {
@@ -1237,6 +1335,7 @@ function createApp(opts = {}) {
       const done = truthy(req.body?.done);
       if (done && await x.one('SELECT 1 FROM runs WHERE job_item_id=? AND ended_at IS NULL', [item.id])) throw bad('Stop the timer first');
       await x.run('UPDATE job_items SET done=? WHERE id=?', [done ? 1 : 0, item.id]);
+      await logEvent(x, { job_id: job.id, job_item_id: item.id, user_id: req.user.id, type: done ? 'item_done' : 'item_reopen' });
       if (!done && job.status === 'done') await setJobStatus(x, job.id, 'in_progress');
       return job.id;
     });
@@ -1249,6 +1348,7 @@ function createApp(opts = {}) {
       if (!job) throw new HttpError(404, 'Job not found');
       if (!(await canAccessJob(x, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
       await x.run('UPDATE jobs SET notes=?, notes_by=?, notes_at=?, updated_at=? WHERE id=?', [str(req.body?.notes, 4000), req.user.id, now(), now(), id]);
+      await logEvent(x, { job_id: id, user_id: req.user.id, type: 'notes', details: str(req.body?.notes, 4000) });
     });
     return getJob(db, id);
   }));
@@ -1259,6 +1359,7 @@ function createApp(opts = {}) {
       const job = await x.one('SELECT * FROM jobs WHERE id=?', [item.job_id]);
       if (!(await canAccessJob(x, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
       await x.run('UPDATE job_items SET comment=?, comment_by=?, comment_at=? WHERE id=?', [str(req.body?.comment, 2000), req.user.id, now(), item.id]);
+      await logEvent(x, { job_id: job.id, job_item_id: item.id, user_id: req.user.id, type: 'comment', details: str(req.body?.comment, 2000) });
       return job.id;
     });
     return getJob(db, jobId);
@@ -1268,7 +1369,9 @@ function createApp(opts = {}) {
     await tx(async (x) => {
       const job = await x.one('SELECT * FROM jobs WHERE id=?', [id]);
       if (!(await canAccessJob(x, req.user, job))) throw new HttpError(403, 'This job is not assigned to you');
-      await setJobStatus(x, job.id, truthy(req.body?.done ?? true) ? 'done' : 'in_progress');
+      const d = truthy(req.body?.done ?? true);
+      await setJobStatus(x, job.id, d ? 'done' : 'in_progress');
+      await logEvent(x, { job_id: job.id, user_id: req.user.id, type: d ? 'job_done' : 'job_reopen' });
     });
     return getJob(db, id);
   }));

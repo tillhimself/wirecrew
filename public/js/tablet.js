@@ -14,15 +14,25 @@
   const qForUser = () => loadQ().filter(a => a.user_id === App.user.id);
 
   // Apply queued (not yet synced) actions on top of server data, so the UI is right while offline.
-  function effectiveRuns() {
-    const runs = new Map(); // job_item_id -> {run_id|temp, started_at}
-    if (T) for (const j of T.jobs) for (const i of j.items) if (i.running_run) runs.set(i.id, { run_id: i.running_run.id, started_at: i.running_run.started_at });
-    for (const a of qForUser()) {
-      if (a.type === 'start') runs.set(a.job_item_id, { temp: a.temp, started_at: a.at, pending: true });
-      if (a.type === 'stop') for (const [k, r] of runs) if ((a.run_id && r.run_id === a.run_id) || (a.temp && r.temp === a.temp)) runs.delete(k);
+  // runs: job_item_id -> {run_id|temp, started_at, before}; paused: job_item_id -> {run_id|temp, session_ms}
+  function effectiveState() {
+    const runs = new Map(), paused = new Map();
+    if (T) for (const j of T.jobs) for (const i of j.items) {
+      if (i.running_run) runs.set(i.id, { run_id: i.running_run.id, started_at: i.running_run.started_at, before: i.running_run.session_ms_before || 0 });
+      else if (i.paused_run && !i.done) paused.set(i.id, { run_id: i.paused_run.id, session_ms: i.paused_run.session_ms });
     }
-    return runs;
+    const same = (a, r) => (a.run_id && r.run_id === a.run_id) || (a.temp && r.temp === a.temp);
+    for (const a of qForUser()) {
+      if (a.type === 'start') { const p = paused.get(a.job_item_id); paused.delete(a.job_item_id); runs.set(a.job_item_id, { temp: a.temp, started_at: a.at, before: p ? p.session_ms : 0, pending: true }); }
+      if (a.type === 'pause') for (const [k, r] of runs) if (same(a, r)) { runs.delete(k); paused.set(k, { run_id: r.run_id, temp: r.temp, session_ms: r.before + (a.at - r.started_at), pending: true }); }
+      if (a.type === 'stop') {
+        for (const [k, r] of runs) if (same(a, r)) runs.delete(k);
+        for (const [k, r] of paused) if (same(a, r)) paused.delete(k);
+      }
+    }
+    return { runs, paused };
   }
+  const effectiveRuns = () => effectiveState().runs;
 
   async function flush() {
     if (flushing) return;
@@ -37,7 +47,10 @@
           if (a.type === 'start') {
             const r = await api('POST', '/api/tablet/start', { job_item_id: a.job_item_id, at: a.at });
             map[a.temp] = r.run_id;
-            q.slice(1).forEach(x => { if (x.type === 'stop' && x.temp === a.temp) { x.run_id = r.run_id; delete x.temp; } });
+            q.slice(1).forEach(x => { if ((x.type === 'stop' || x.type === 'pause') && x.temp === a.temp) { x.run_id = r.run_id; delete x.temp; } });
+          } else if (a.type === 'pause') {
+            const runId = a.run_id || map[a.temp];
+            if (runId) await api('POST', '/api/tablet/pause', { run_id: runId, at: a.at });
           } else if (a.type === 'stop') {
             const runId = a.run_id || map[a.temp];
             if (runId) await api('POST', '/api/tablet/stop', { run_id: runId, qty: a.qty, notes: a.notes, photo: a.photo, at: a.at });
@@ -49,7 +62,7 @@
           // server refused it (e.g. job reassigned meanwhile): drop it and tell the person
           toast(`Could not sync an offline action: ${e.message}`, true);
           q.shift();
-          if (a.type === 'start') q = q.filter(x => !(x.type === 'stop' && x.temp === a.temp));
+          if (a.type === 'start') q = q.filter(x => !((x.type === 'stop' || x.type === 'pause') && x.temp === a.temp));
           saveQ(q);
         }
       }
@@ -82,6 +95,7 @@
     $('#tablet').addEventListener('change', onChange);
     $('#tablet').addEventListener('click', onClick);
     $('#tablet').addEventListener('input', onInput);
+    $('#tablet').addEventListener('toggle', (e) => { if (e.target.classList?.contains('job-history')) { sel.histOpen = e.target.open; saveSel(); } }, true);
     refresh();
     App.every(1000, tick);
     App.every(15000, () => { if (!document.hidden) refresh(); });
@@ -100,14 +114,14 @@
     if (typing()) { renderPending = true; return; } // never wipe a note while someone types
     renderPending = false;
     if (!T) { root.innerHTML = '<p class="empty">No data yet. Waiting for the connection…</p>'; return; }
-    const runs = effectiveRuns();
+    const { runs, paused } = effectiveState();
     const runningJobIds = new Set(T.jobs.filter(j => j.items.some(i => runs.has(i.id))).map(j => j.id));
     // If something is running, focus that job (admins may browse freely).
     if (runningJobIds.size && !runningJobIds.has(sel.job) && (!sel.job || App.user.role !== 'admin')) sel.job = [...runningJobIds][0];
     if (!currentJob()) sel.job = T.jobs[0]?.id;
     saveSel();
     const job = currentJob();
-    const jobRunning = job && job.items.some(i => runs.has(i.id));
+    const jobRunning = job && job.items.some(i => runs.has(i.id) || paused.has(i.id));
     const otherBusy = App.user.role !== 'admin' && [...runningJobIds].some(id => id !== sel.job);
     const who = App.user.role === 'leader' ? (T.crew ? (/^crew\b/i.test(T.crew.name) ? esc(T.crew.name) : `Crew ${esc(T.crew.name)}`) : 'No crew yet') : App.user.role === 'admin' ? 'All jobs (admin)' : 'My jobs';
     const nRunning = job ? job.items.filter(i => runs.has(i.id)).length : 0;
@@ -115,9 +129,10 @@
 
     const fxCard = (i) => {
       const run = runs.get(i.id);
+      const pz = !run && paused.get(i.id);
       const done = Math.min(i.qty_done, i.qty);
       const note = drafts[`item:${i.id}`] ?? i.comment ?? '';
-      return `<div class="fx-card ${run ? 'running' : ''} ${i.done ? 'is-done' : ''}" data-item="${i.id}">
+      return `<div class="fx-card ${run ? 'running' : ''} ${pz ? 'paused' : ''} ${i.done ? 'is-done' : ''}" data-item="${i.id}">
         <div class="fx-top">
           <div class="fx-name"><div class="nm">${esc(fixLabel(i))}</div>
             <div class="small muted">${[i.type, i.mounting_type, i.lens].filter(Boolean).join(' · ')}${i.planned_minutes != null ? ` · planned ${fmtMin(i.planned_minutes)}` : ''} · logged ${fmtMin(i.logged_minutes)}${i.minutes_per_item ? ` · ${i.minutes_per_item} min/item` : ''}</div></div>
@@ -125,19 +140,22 @@
         </div>
         <div class="progress"><span style="width:${Math.min(100, (i.qty_done / i.qty) * 100)}%"></span></div>
         <div class="fx-timer">
-          <div class="fx-clock" ${run ? `data-start="${run.started_at}"` : ''}>${run ? fmtClock(Date.now() - run.started_at) : '00:00:00'}</div>
+          <div class="fx-clockwrap"><div class="fx-clock" ${run ? `data-start="${run.started_at - run.before}"` : ''}>${run ? fmtClock(Date.now() - run.started_at + run.before) : pz ? fmtClock(pz.session_ms) : '00:00:00'}</div>
+            ${pz ? '<span class="fx-state paused">❚❚ PAUSED</span>' : run ? '<span class="fx-state fx-live">● RUNNING</span>' : ''}</div>
           <div class="fx-btns">
-            <button class="mid start" data-start-item="${i.id}" ${run || i.done || otherBusy ? 'disabled' : ''}>START</button>
-            <button class="mid stop" data-stop-item="${i.id}" ${run ? '' : 'disabled'}>STOP</button>
+            ${run ? `<button class="mid pause" data-pause-item="${i.id}">PAUSE</button>`
+              : `<button class="mid start" data-start-item="${i.id}" ${i.done || otherBusy ? 'disabled' : ''}>${pz ? 'RESUME' : 'START'}</button>`}
+            <button class="mid stop" data-stop-item="${i.id}" ${run || pz ? '' : 'disabled'}>STOP</button>
           </div>
         </div>
-        ${run && run.pending ? '<p class="small muted" style="margin:4px 0 0">Saved on tablet, will sync.</p>' : ''}
+        ${(run && run.pending) || (pz && pz.pending) ? '<p class="small muted" style="margin:4px 0 0">Saved on tablet, will sync.</p>' : ''}
         <div class="fx-comment">
           <textarea data-comment="${i.id}" rows="2" maxlength="2000" placeholder="Comment for this fixture…">${esc(note)}</textarea>
           <button class="btn sm" data-save-comment="${i.id}" ${note === (i.comment || '') ? 'disabled' : ''}>Save</button>
         </div>
         <div class="fx-foot"><span class="small muted">${stamp(i.comment_by_name, i.comment_at)}</span>
-          <button class="btn sm ghost" data-item-done="${i.id}" data-v="${i.done ? 0 : 1}" ${run ? 'disabled' : ''}>${i.done ? 'Reopen fixture' : '✓ Fixture done'}</button></div>
+          <span class="fx-foot-btns"><button class="btn sm ghost reset" data-reset-item="${i.id}" ${run || pz ? '' : 'disabled'} title="Reset this fixture's timer (kept in the job history)">↺ Reset</button>
+          <button class="btn sm ghost" data-item-done="${i.id}" data-v="${i.done ? 0 : 1}" ${run || pz ? 'disabled' : ''}>${i.done ? 'Reopen fixture' : '✓ Fixture done'}</button></span></div>
       </div>`;
     };
 
@@ -169,11 +187,29 @@
         <div class="actions" style="justify-content:center">
           <button class="btn" data-job-done="${job.id}" ${jobRunning ? 'disabled title="Stop all fixture timers first"' : ''}>✓ Mark job done</button>
         </div>
-      </div>`}
+      </div>
+      <details class="tab-panel job-history" ${sel.histOpen ? 'open' : ''}>
+        <summary>Job history <span class="small muted">(${(job.history || []).length} recent)</span></summary>
+        ${historyList(job.history || [])}
+      </details>`}
       ${T.recent_done.length ? `<div class="tab-panel"><h3 style="margin:0 0 6px;color:var(--teal-800)">Recently finished</h3>${T.recent_done.map(j => `<div class="small">${esc(j.name)}${j.so_number ? ` · SO# ${esc(j.so_number)}` : ''} · ${fmtMin(j.logged_minutes)} · <button class="btn sm ghost" data-job-reopen="${j.id}">Reopen</button></div>`).join('')}</div>` : ''}`;
     setOffline(!navigator.onLine);
   }
   let renderPending = false;
+  const EV = { start: ['▶', 'Started'], resume: ['▶', 'Resumed'], pause: ['❚❚', 'Paused'], stop: ['■', 'Stopped'], reset: ['↺', 'RESET'],
+    notes: ['✎', 'Job notes saved'], comment: ['💬', 'Comment saved'], item_done: ['✓', 'Fixture marked done'], item_reopen: ['↩', 'Fixture reopened'],
+    job_done: ['✓', 'Job marked done'], job_reopen: ['↩', 'Job reopened'] };
+  function historyList(list) {
+    if (!list.length) return '<p class="empty small">Nothing yet.</p>';
+    return `<ul class="hist">${list.map(e => {
+      const [ic, label] = EV[e.type] || ['•', e.type];
+      const extra = [e.minutes != null && ['pause', 'stop', 'reset'].includes(e.type) ? `${fmtClock(e.minutes * 60000)} on the clock` : '', e.type === 'stop' && e.qty != null ? `${e.qty} made` : ''].filter(Boolean).join(' · ');
+      return `<li class="ev-${e.type}"><span class="ic">${ic}</span><div><b>${label}</b>${e.fixture ? ` · ${esc(e.fixture)}` : ''}${extra ? ` · ${extra}` : ''}
+        <div class="small muted">${esc(e.user_name || 'Unknown')} · ${new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
+        ${e.details && e.type !== 'reset' ? `<div class="small ev-det">${esc(e.details)}</div>` : ''}</div></li>`;
+    }).join('')}</ul>`;
+  }
+  App.historyList = historyList;
 
   function tick() {
     $$('#tablet [data-start]').forEach(c => { c.textContent = fmtClock(Date.now() - Number(c.dataset.start)); });
@@ -202,6 +238,8 @@
     const d = b.dataset;
     if (d.startItem) return start(Number(d.startItem));
     if (d.stopItem) return stopDialog(Number(d.stopItem));
+    if (d.pauseItem) return pause(Number(d.pauseItem));
+    if (d.resetItem) return resetItem(Number(d.resetItem));
     if (d.saveComment) {
       const key = `item:${d.saveComment}`;
       const text = $(`[data-comment="${d.saveComment}"]`).value;
@@ -250,12 +288,16 @@
 
   function stopDialog(itemId) {
     const item = currentJob()?.items.find(i => i.id === itemId);
-    const run = item && effectiveRuns().get(item.id);
+    const st = effectiveState();
+    const live = item && st.runs.get(item.id);
+    const pz = item && !live && st.paused.get(item.id);
+    const run = live || pz;
     if (!run) return;
     const stoppedAt = Date.now();
+    const sessionMs = live ? stoppedAt - live.started_at + live.before : pz.session_ms;
     const left = Math.max(0, item.qty - item.qty_done);
     App.modal(`<h3>Stop timer: ${esc(fixLabel(item))}</h3>
-      <p class="muted" style="margin-top:0">Time on this run: <b>${fmtClock(stoppedAt - run.started_at)}</b>. How many items did the ${App.user.role === 'worker' ? '' : 'crew '}finish?</p>
+      <p class="muted" style="margin-top:0">Time on this fixture's timer: <b>${fmtClock(sessionMs)}</b>${pz ? ' (paused)' : ''}. How many items did the ${App.user.role === 'worker' ? '' : 'crew '}finish?</p>
       <form id="stop-form">
         <div class="qty-pad"><button type="button" data-d="-1">−</button><input type="number" name="qty" min="0" step="1" value="${left ? 1 : 0}" inputmode="numeric" required><button type="button" data-d="1">+</button></div>
         <p class="small muted" style="text-align:center;margin:0">${left} still to make on this line</p>
@@ -284,6 +326,27 @@
         }
       };
     });
+  }
+  async function pause(itemId) {
+    const item = currentJob()?.items.find(i => i.id === itemId);
+    const run = item && effectiveRuns().get(item.id);
+    if (!run) return;
+    const at = Date.now();
+    const queue = (a) => { const q = loadQ(); q.push({ type: 'pause', user_id: App.user.id, at, ...a }); saveQ(q); toast('Offline: pause saved on this tablet. It will sync later.'); setOffline(true); render(); };
+    if (run.temp) return queue({ temp: run.temp });
+    try { await api('POST', '/api/tablet/pause', { run_id: run.run_id, at }); toast(`Paused: ${fixLabel(item)}`); refresh(); }
+    catch (err) { if (!err.network) return fail(err); queue({ run_id: run.run_id }); }
+  }
+  async function resetItem(itemId) {
+    const item = currentJob()?.items.find(i => i.id === itemId);
+    if (!item) return;
+    if (qForUser().length) return toast('Wait until saved offline actions have synced, then reset.', true);
+    const st = effectiveState();
+    const r = st.runs.get(item.id), pz = st.paused.get(item.id);
+    const ms = r ? Date.now() - r.started_at + r.before : pz ? pz.session_ms : 0;
+    if (!(await App.confirm(`Reset the timer for "${fixLabel(item)}"? ${fmtClock(ms)} on the clock goes back to 00:00:00. The time is kept in the database and the reset is recorded in the job history with your name, but it no longer counts in the totals.`, 'Reset'))) return;
+    try { const res = await api('POST', `/api/tablet/items/${item.id}/reset`, {}); toast(`Timer reset (${fmtMin(res.minutes)} kept in history)`); refresh(); }
+    catch (err) { fail(err.network ? new Error('Reset needs a connection. Try again when online.') : err); }
   }
   function queueStop(a) {
     const q = loadQ();

@@ -421,3 +421,27 @@ td.row-actions { width: 1%; }
 .fx-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .tl-note { margin: 6px 0 10px; padding: 8px 10px; border-left: 4px solid var(--orange); background: #fff7ef; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
 .tl-comment { margin-top: 4px; font-size: 12px; color: var(--teal-800); white-space: pre-wrap; }
+
+/* ---- Tablet: pause / reset / job history ---- */
+.fx-clockwrap { flex: 1; min-width: 170px; display: flex; flex-direction: column; gap: 4px; }
+.fx-clockwrap .fx-clock { flex: none; min-width: 0; }
+.fx-state { font-size: 12px; font-weight: 900; letter-spacing: .1em; }
+.fx-state.fx-live { color: var(--orange-dark); }
+.fx-state.paused { color: var(--teal-700); }
+.fx-card.paused { border-color: var(--teal-700); border-style: dashed; background: repeating-linear-gradient(135deg, #fff 0 14px, var(--teal-50) 14px 28px); }
+.fx-card.paused .fx-clock { color: var(--teal-700); }
+.mid.pause { background: #c9a227; background: linear-gradient(180deg, #f5b041, #d68910); }
+.fx-foot-btns { display: inline-flex; gap: 6px; }
+.btn.reset:not(:disabled) { color: #b03a2e; border-color: #e6b0aa; }
+.job-history summary, .tl-history summary { cursor: pointer; font-weight: 800; color: var(--teal-800); font-size: 16px; }
+.tl-history { margin-top: 10px; }
+.tl-history summary { font-size: 13px; }
+.hist { list-style: none; margin: 10px 0 0; padding: 0; }
+.hist li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--teal-100); font-size: 14px; }
+.hist li:last-child { border-bottom: none; }
+.hist .ic { width: 26px; height: 26px; flex: none; border-radius: 50%; background: var(--teal-100); color: var(--teal-800); display: grid; place-items: center; font-size: 12px; font-weight: 900; }
+.hist li.ev-reset .ic { background: #fadbd8; color: #b03a2e; }
+.hist li.ev-reset b { color: #b03a2e; }
+.hist li.ev-pause .ic, .hist li.ev-resume .ic { background: #fdebd0; color: #b9770e; }
+.hist .ev-det { margin-top: 2px; color: var(--teal-800); white-space: pre-wrap; }
+.badge.paused-tag { background: #fdebd0; color: #9a6400; }

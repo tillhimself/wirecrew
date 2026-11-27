@@ -441,6 +441,42 @@ test('tablet: fixtures of one job run at once, job notes, fixture comments', asy
   ok(await A.get('/api/jobs')).find(x => x.id === j.id).notes === 'Deliver to dock 3' || assert.fail('admin sees notes');
 });
 
+test('tablet: pause/resume a fixture, reset keeps data and logs who/when', async () => {
+  const W = new Client(); await W.login(S.solo.username, S.solo.password);
+  const j = ok(await A.post('/api/jobs', { name: 'Pause build', so_number: 'SO-3001', items: [{ fixture_id: S.f1, qty: 5 }, { fixture_id: S.f2, qty: 5 }], worker_id: S.solo.id }));
+  const [i1, i2] = j.items.map(i => i.id);
+  const r1 = ok(await W.post('/api/tablet/start', { job_item_id: i1 }));
+  await DB().run('UPDATE runs SET started_at = started_at - 600000 WHERE id=?', [r1.run_id]); // 10 min
+  ok(await W.post('/api/tablet/pause', { run_id: r1.run_id }));
+  let item = ok(await W.get('/api/tablet')).jobs.find(x => x.id === j.id).items[0];
+  assert.ok(!item.running_run && item.paused_run, 'paused');
+  assert.ok(Math.abs(item.paused_run.session_ms - 600000) < 5000);
+  const r2 = ok(await W.post('/api/tablet/start', { job_item_id: i1 })); // resume
+  item = ok(await W.get('/api/tablet')).jobs.find(x => x.id === j.id).items[0];
+  assert.ok(item.running_run && Math.abs(item.running_run.session_ms_before - 600000) < 5000, 'resume continues the session clock');
+  await DB().run('UPDATE runs SET started_at = started_at - 600000 WHERE id=?', [r2.run_id]); // +10 min
+  ok(await W.post('/api/tablet/pause', { run_id: r2.run_id }));
+  const stop = ok(await W.post('/api/tablet/stop', { run_id: r2.run_id, qty: 4 })); // STOP while paused
+  assert.ok(Math.abs(stop.minutes_per_item - 5) < 0.2, `20 min / 4 = 5, got ${stop.minutes_per_item}`);
+  item = ok(await W.get('/api/tablet')).jobs.find(x => x.id === j.id).items[0];
+  assert.ok(!item.paused_run && !item.running_run && item.qty_done === 4);
+  // reset on the second fixture
+  assert.equal((await W.post(`/api/tablet/items/${i2}/reset`, {})).status, 400, 'nothing to reset');
+  const r3 = ok(await W.post('/api/tablet/start', { job_item_id: i2 }));
+  await DB().run('UPDATE runs SET started_at = started_at - 900000 WHERE id=?', [r3.run_id]);
+  const reset = ok(await W.post(`/api/tablet/items/${i2}/reset`, {}));
+  assert.ok(Math.abs(reset.minutes - 15) < 0.2);
+  const it2 = reset.job.items[1];
+  assert.ok(!it2.running_run && !it2.paused_run && it2.logged_minutes === 0, 'reset time not counted');
+  const kept = await DB().one('SELECT * FROM runs WHERE id=?', [r3.run_id]);
+  assert.ok(kept.reset_at && kept.reset_by === S.solo.id, 'reset data kept with who/when');
+  const hist = ok(await W.get(`/api/jobs/${j.id}/history`));
+  assert.deepEqual(hist.map(e => e.type).reverse(), ['start', 'pause', 'resume', 'pause', 'stop', 'start', 'reset']);
+  assert.equal(hist[0].user_name, 'Solo Sam');
+  assert.equal((await S.L.get(`/api/jobs/${j.id}/history`)).status, 403);
+  ok(await A.get(`/api/jobs/${j.id}/history`));
+});
+
 test('login throttling', async () => {
   const c = new Client();
   for (let i = 0; i < 8; i++) await c.post('/api/login', { username: 'ghost', password: 'x' });

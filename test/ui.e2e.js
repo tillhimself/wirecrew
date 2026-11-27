@@ -219,6 +219,27 @@ const expect = (cond, msg) => { if (!cond) throw new Error('ASSERT: ' + msg); };
   await lp.waitForFunction(() => [...document.querySelectorAll('.fx-card')].some(c => c.textContent.includes('Wall Sconce') && c.textContent.includes('Saved by')));
   await lp.screenshot({ path: `${SHOTS}/05b-tablet-notes.png`, fullPage: true });
 
+  step('tablet: pause, resume, reset with history');
+  await lp.click(`${WS} [data-start-item]`);
+  await lp.waitForSelector(`${WS} [data-pause-item]`);
+  await lp.waitForTimeout(1200);
+  await lp.click(`${WS} [data-pause-item]`);
+  await lp.waitForSelector(`${WS}.paused`);
+  const pzClock = await lp.textContent(`${WS} .fx-clock`);
+  await lp.waitForTimeout(1500);
+  expect(pzClock === await lp.textContent(`${WS} .fx-clock`) && pzClock !== '00:00:00', 'paused clock frozen at ' + pzClock);
+  await lp.click(`${WS} [data-start-item]`); // RESUME
+  await lp.waitForSelector(`${WS}.running`);
+  await lp.waitForTimeout(1100);
+  await lp.click(`${WS} [data-reset-item]`);
+  await lp.click('.modal button:has-text("Reset")');
+  await lp.waitForSelector(`${WS}:not(.running):not(.paused)`);
+  expect((await lp.textContent(`${WS} .fx-clock`)) === '00:00:00', 'clock reset');
+  await lp.click('.job-history summary');
+  await lp.waitForSelector('.hist li.ev-reset');
+  expect((await lp.textContent('.hist li.ev-reset')).includes('Maria Lopez'), 'reset logged with name');
+  await lp.screenshot({ path: `${SHOTS}/05c-tablet-history.png`, fullPage: true });
+
   step('offline start/stop then sync');
   await lctx.setOffline(true);
   await lp.click(`${LP} [data-start-item]`);
